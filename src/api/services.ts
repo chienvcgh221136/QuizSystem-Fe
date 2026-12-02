@@ -19,9 +19,10 @@ export const examsApi = {
   reorderQuestions: (examId: number, orderedQuestionIds: number[]) => api.put(`/Exams/${examId}/questions/reorder`, orderedQuestionIds),
   parseVisionSmart: (formData: FormData) => api.post('/Exams/parse-vision-smart', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
-    timeout: 300000,
+    timeout: 300000, // 5 phút — Vision AI tốn thời gian
   }),
 };
+
 
 export const usersApi = {
   getAll: () => api.get('/Users'),
@@ -38,10 +39,19 @@ export const questionsApi = {
   create: (data: object) => api.post('/Questions', data),
   update: (id: number, data: object) => api.put(`/Questions/${id}`, data),
   delete: (id: number) => api.delete(`/Questions/${id}`),
+  uploadImage: (formData: FormData) => api.post('/Questions/upload-image', formData),
 };
+
+export interface SaveAnswerPayload {
+  questionId: number;
+  selectedOption: string | null;
+}
 
 export const examResultsApi = {
   start: (examId: number) => api.post('/ExamResults/start', { examId }),
+  getSession: (resultId: number) => api.get(`/ExamResults/${resultId}/session`),
+  saveAnswers: (resultId: number, answers: SaveAnswerPayload[]) =>
+    api.put(`/ExamResults/${resultId}/answers`, { answers }),
   submit: (resultId: number, answers: object[]) =>
     api.post(`/ExamResults/${resultId}/submit`, { answers }),
   getResult: (resultId: number) => api.get(`/ExamResults/${resultId}`),
@@ -69,3 +79,42 @@ export const notificationsApi = {
   getAll: () => api.get('/Notifications'),
   markAllRead: () => api.post('/Notifications/mark-all-read'),
 };
+
+export type ExamAttemptStatus = 'In_Progress' | 'Submitted' | 'Expired';
+
+export const isCompletedAttemptStatus = (status?: string | null): boolean =>
+  status === 'Submitted' || status === 'Expired';
+
+export const getAttemptStatusBadge = (
+  status?: string | null
+): 'Submitted' | 'Expired' | 'In_Progress' | 'NotStarted' => {
+  if (status === 'Submitted' || status === 'Expired' || status === 'In_Progress') {
+    return status;
+  }
+  return 'NotStarted';
+};
+
+export interface AttemptMetricFields {
+  percentage?: number | null;
+  passed?: boolean | null;
+}
+
+export function resolveAttemptMetrics(item?: AttemptMetricFields | null): {
+  percentage: number | null;
+  passed: boolean | null;
+} {
+  const rawPct = item?.percentage;
+  const percentage =
+    typeof rawPct === 'number' && Number.isFinite(rawPct)
+      ? Number(rawPct.toFixed(2))
+      : null;
+
+  if (typeof item?.passed === 'boolean') {
+    return { percentage, passed: item.passed };
+  }
+
+  return {
+    percentage,
+    passed: percentage !== null ? percentage >= 50 : null,
+  };
+}
