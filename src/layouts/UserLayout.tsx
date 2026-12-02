@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { BookOpen, Bell, LogOut} from 'lucide-react';
+import { BookOpen, Bell, LogOut, Menu, X } from 'lucide-react';
 import { notificationsApi } from '../api/services';
 import UserChatbot from '../pages/user/UserChatbot';
 
@@ -16,11 +16,18 @@ interface NotificationItem {
   createdAt: string;
 }
 
+const navItems = [
+  { to: '/user/dashboard', label: 'Trang chủ' },
+  { to: '/user/exams', label: 'Đề thi' },
+  { to: '/user/history', label: 'Kết quả' },
+];
+
 const UserLayout = ({ children }: { children: ReactNode }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
   const [isOpen, setIsOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [notificationsUnavailable, setNotificationsUnavailable] = useState(false);
@@ -31,10 +38,10 @@ const UserLayout = ({ children }: { children: ReactNode }) => {
       const res = await notificationsApi.getAll();
       setNotifications(res.data);
       setNotificationsUnavailable(false);
-
+      
       const lastCheckedTimeStr = localStorage.getItem('lastCheckedNotificationTime') || '1970-01-01T00:00:00.000Z';
       const lastCheckedTime = new Date(lastCheckedTimeStr);
-
+      
       const unread = res.data.filter((n: NotificationItem) => new Date(n.createdAt) > lastCheckedTime).length;
       setUnreadCount(unread);
     } catch (e) {
@@ -58,13 +65,23 @@ const UserLayout = ({ children }: { children: ReactNode }) => {
         setIsOpen(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsOpen(false);
+        setMobileNavOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   const handleToggleDropdown = () => {
     if (!isOpen) {
-
+      // Clear unread count locally when opening dropdown
       localStorage.setItem('lastCheckedNotificationTime', new Date().toISOString());
       setUnreadCount(0);
       void fetchNotifications();
@@ -103,135 +120,203 @@ const UserLayout = ({ children }: { children: ReactNode }) => {
   };
 
   return (
-    <div className="flex flex-col min-h-screen bg-gray-50 font-sans">
-
-      <header className="h-14 bg-white border-b border-gray-200 flex items-center px-7 gap-8 sticky top-0 z-50 shadow-sm">
-        <div className="flex items-center gap-2 text-[#1B8F3D] font-bold text-lg whitespace-nowrap">
-          <BookOpen size={22} />
-          <span>QuizChat</span>
-        </div>
-        <nav className="flex items-center gap-1 flex-1">
-          {[
-            { to: '/user/dashboard', label: 'Trang chủ' },
-            { to: '/user/exams', label: 'Đề thi' },
-            { to: '/user/history', label: 'Kết quả' },
-          ].map(({ to, label }) => (
-            <NavLink
-              key={to}
-              to={to}
-              className={({ isActive }) =>
-                `px-3.5 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                  isActive
-                    ? 'bg-green-50 text-[#1B8F3D] font-semibold'
-                    : 'text-gray-500 hover:text-[#1B8F3D] hover:bg-green-50'
-                }`
-              }
-            >
-              {label}
-            </NavLink>
-          ))}
-        </nav>
-        <div className="flex items-center gap-2 ml-auto">
-
-          <div className="relative" ref={dropdownRef}>
-            <button
-              onClick={handleToggleDropdown}
-              className="relative w-9 h-9 rounded-lg border border-gray-200 flex items-center justify-center text-gray-500 hover:text-[#1B8F3D] hover:bg-gray-50 transition-colors"
-            >
-              <Bell size={17} />
-              {unreadCount > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 bg-red-500 text-white text-[9px] font-black rounded-full flex items-center justify-center border border-white animate-pulse">
-                  {unreadCount}
-                </span>
-              )}
-            </button>
-
-            {isOpen && (
-              <div className="absolute right-0 mt-2 w-80 bg-white border border-gray-100 rounded-2xl shadow-xl z-50 overflow-hidden">
-
-                <div className="px-4 py-3 border-b border-gray-100 bg-gray-50 flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-gray-700 uppercase tracking-wider">Thông báo</h4>
-                  {unreadCount > 0 && (
-                    <button
-                      onClick={handleMarkAllRead}
-                      className="text-[10px] font-bold text-[#1B8F3D] hover:underline"
-                    >
-                      Đọc tất cả
-                    </button>
-                  )}
-                </div>
-
-                <div className="max-h-80 overflow-y-auto divide-y divide-gray-50 scrollbar-thin">
-                  {notificationsUnavailable && notifications.length === 0 ? (
-                    <div className="px-4 py-8 text-center text-gray-400 text-xs font-medium">
-                      Không thể tải thông báo lúc này
-                    </div>
-                  ) : notifications.length === 0 ? (
-                    <div className="px-4 py-8 text-center text-gray-400 text-xs font-medium">
-                      Không có thông báo mới
-                    </div>
-                  ) : (
-                    notifications.map((n) => {
-                      const lastTime = new Date(localStorage.getItem('lastCheckedNotificationTime') || '1970-01-01T00:00:00.000Z');
-                      const isUnread = new Date(n.createdAt) > lastTime;
-                      return (
-                        <div
-                          key={n.notificationId}
-                          onClick={handleNotificationClick}
-                          className={`px-4 py-3.5 hover:bg-gray-50 cursor-pointer transition-colors flex items-start gap-3 ${
-                            isUnread ? 'bg-green-50/20' : ''
-                          }`}
-                        >
-                          <div className={`w-1.5 h-1.5 rounded-full mt-1.5 shrink-0 ${
-                            isUnread ? 'bg-[#1B8F3D]' : 'bg-transparent'
-                          }`} />
-                          <div className="flex-1 min-w-0">
-                            <p className="text-xs font-bold text-gray-800 truncate mb-0.5">{n.title}</p>
-                            <p className="text-[11px] text-gray-500 leading-relaxed break-words">{n.message}</p>
-                            <span className="text-[9px] font-medium text-gray-400 mt-1 block">
-                              {formatRelativeTime(n.createdAt)}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-
-                <div className="px-4 py-2 border-t border-gray-100 bg-gray-50 text-center">
-                  <button
-                    onClick={() => { setIsOpen(false); navigate('/user/exams'); }}
-                    className="text-[10px] font-bold text-[#1B8F3D] hover:text-[#146c2e]"
-                  >
-                    Xem tất cả đề thi
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full bg-[#1B8F3D] text-white flex items-center justify-center text-sm font-bold">
-              {user?.fullName?.charAt(0) ?? 'U'}
-            </div>
-            <span className="text-sm font-medium text-gray-800">{user?.fullName ?? user?.username}</span>
-          </div>
+    <div className="flex flex-col min-h-screen bg-surface-bg font-sans">
+      {/* Topbar */}
+      <header className="bg-surface-card border-b border-surface-border sticky top-0 z-40 shadow-sm">
+        <div className="h-14 flex items-center px-4 sm:px-6 lg:px-7 gap-3 sm:gap-6">
           <button
-            onClick={() => { logout(); navigate('/login'); }}
-            className="w-9 h-9 rounded-lg flex items-center justify-center text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors"
-            title="Đăng xuất"
+            type="button"
+            onClick={() => setMobileNavOpen(prev => !prev)}
+            aria-label={mobileNavOpen ? 'Đóng menu điều hướng' : 'Mở menu điều hướng'}
+            aria-expanded={mobileNavOpen}
+            aria-controls="user-mobile-nav"
+            className="md:hidden w-10 h-10 rounded-xl border border-surface-border flex items-center justify-center text-slate-700 hover:bg-surface-muted hover:text-primary transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
-            <LogOut size={16} />
+            {mobileNavOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
           </button>
+
+          <div className="flex items-center gap-2 text-primary font-bold text-lg whitespace-nowrap shrink-0">
+            <BookOpen size={22} aria-hidden="true" />
+            <span>QuizChat</span>
+          </div>
+
+          <nav aria-label="Điều hướng chính" className="hidden md:flex items-center gap-1 flex-1">
+            {navItems.map(({ to, label }) => (
+              <NavLink
+                key={to}
+                to={to}
+                className={({ isActive }) =>
+                  `px-3.5 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+                    isActive
+                      ? 'bg-primary-light text-primary-dark font-semibold'
+                      : 'text-slate-600 hover:text-primary hover:bg-primary-light/60'
+                  }`
+                }
+              >
+                {label}
+              </NavLink>
+            ))}
+          </nav>
+
+          <div className="flex items-center gap-2 ml-auto shrink-0">
+            {/* Notification System */}
+            <div className="relative" ref={dropdownRef}>
+              <button
+                type="button"
+                onClick={handleToggleDropdown}
+                aria-label={unreadCount > 0 ? `Thông báo (${unreadCount} chưa đọc)` : 'Thông báo'}
+                aria-expanded={isOpen}
+                aria-haspopup="true"
+                className="relative w-10 h-10 rounded-xl border border-surface-border flex items-center justify-center text-slate-600 hover:text-primary hover:bg-surface-muted transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                <Bell size={18} aria-hidden="true" />
+                {unreadCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-1 -right-1 min-w-4 h-4 px-1 bg-red-600 text-white text-[10px] font-black rounded-full flex items-center justify-center border border-white"
+                  >
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {/* Dropdown Menu */}
+              {isOpen && (
+                <div
+                  role="region"
+                  aria-label="Danh sách thông báo"
+                  className="fixed left-4 right-4 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80 bg-surface-card border border-surface-border rounded-2xl shadow-xl z-50 overflow-hidden"
+                >
+                  {/* Header */}
+                  <div className="px-4 py-3 border-b border-surface-border bg-surface-bg flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Thông báo</h4>
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkAllRead}
+                        className="text-xs font-bold text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded px-1"
+                      >
+                        Đọc tất cả
+                      </button>
+                    )}
+                  </div>
+
+                  {/* List Items */}
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                    {notificationsUnavailable && notifications.length === 0 ? (
+                      <div className="px-4 py-8 text-center text-slate-500 text-xs font-medium">
+                        Không thể tải thông báo lúc này
+                      </div>
+                    ) : notifications.length === 0 ? (
+                      <div className="px-4 py-8 text-center text-slate-500 text-xs font-medium">
+                        Không có thông báo mới
+                      </div>
+                    ) : (
+                      notifications.map((n) => {
+                        const lastTime = new Date(localStorage.getItem('lastCheckedNotificationTime') || '1970-01-01T00:00:00.000Z');
+                        const isUnread = new Date(n.createdAt) > lastTime;
+                        return (
+                          <button
+                            type="button"
+                            key={n.notificationId}
+                            onClick={handleNotificationClick}
+                            className={`w-full text-left px-4 py-3.5 hover:bg-surface-bg cursor-pointer transition-colors flex items-start gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 ${
+                              isUnread ? 'bg-primary-light/40' : ''
+                            }`}
+                          >
+                            <div
+                              aria-hidden="true"
+                              className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${
+                                isUnread ? 'bg-primary' : 'bg-transparent'
+                              }`}
+                            />
+                            <div className="flex-1 min-w-0">
+                              <p className="text-xs font-bold text-slate-800 truncate mb-0.5">{n.title}</p>
+                              <p className="text-xs text-slate-600 leading-relaxed break-words">{n.message}</p>
+                              <span className="text-[11px] font-medium text-slate-500 mt-1 block">
+                                {formatRelativeTime(n.createdAt)}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Footer */}
+                  <div className="px-4 py-2.5 border-t border-surface-border bg-surface-bg text-center">
+                    <button
+                      type="button"
+                      onClick={() => { setIsOpen(false); navigate('/user/exams'); }}
+                      className="text-xs font-bold text-primary hover:text-primary-dark focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded px-2 py-1"
+                    >
+                      Xem tất cả đề thi
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 min-w-0">
+              <div
+                aria-hidden="true"
+                className="w-8 h-8 rounded-full bg-primary text-white flex items-center justify-center text-sm font-bold shrink-0"
+              >
+                {user?.fullName?.charAt(0) ?? user?.username?.charAt(0)?.toUpperCase() ?? 'U'}
+              </div>
+              <span className="hidden sm:inline text-sm font-medium text-slate-800 truncate max-w-[160px]">
+                {user?.fullName ?? user?.username}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => { logout(); navigate('/login'); }}
+              aria-label="Đăng xuất"
+              title="Đăng xuất"
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
+            >
+              <LogOut size={17} aria-hidden="true" />
+            </button>
+          </div>
         </div>
+
+        {/* Mobile Navigation Drawer */}
+        {mobileNavOpen && (
+          <nav
+            id="user-mobile-nav"
+            aria-label="Menu di động"
+            className="md:hidden border-t border-surface-border bg-surface-card px-4 py-2.5 flex flex-col gap-1"
+          >
+            <div className="px-3 py-1.5 text-xs font-semibold text-slate-500 sm:hidden">
+              Tài khoản: <span className="text-slate-800">{user?.fullName ?? user?.username}</span>
+            </div>
+            {navItems.map(({ to, label }) => (
+              <NavLink
+                key={to}
+                to={to}
+                onClick={() => setMobileNavOpen(false)}
+                className={({ isActive }) =>
+                  `px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+                    isActive
+                      ? 'bg-primary-light text-primary-dark font-semibold'
+                      : 'text-slate-700 hover:text-primary hover:bg-primary-light/60'
+                  }`
+                }
+              >
+                {label}
+              </NavLink>
+            ))}
+          </nav>
+        )}
       </header>
 
-   <main className="flex-1 max-w-7xl w-full mx-auto px-8 py-7">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 min-w-0">
         {children}
       </main>
 
+      {/* NHÚNG GIA SƯ AI VÀO MỌI TRANG CỦA USER */}
       <UserChatbot />
-
     </div>
   );
 };
