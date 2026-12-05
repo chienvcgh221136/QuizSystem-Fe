@@ -47,6 +47,80 @@ export interface SaveAnswerPayload {
   selectedOption: string | null;
 }
 
+export interface WrongQuestionSourceExam {
+  resultId: number;
+  examId: number;
+  examTitle: string;
+  missedAt: string;
+  missedType: 'Wrong' | 'Blank' | string;
+}
+
+export interface WrongQuestionItem {
+  questionId: number;
+  content: string;
+  optionA: string;
+  optionB: string;
+  optionC?: string | null;
+  optionD?: string | null;
+  imageUrl?: string | null;
+  category: string;
+  level?: string | null;
+  latestMissedAt: string;
+  attemptCount: number;
+  sourceExams: WrongQuestionSourceExam[];
+  mastered: boolean;
+  dismissed: boolean;
+  masteredOption?: string | null;
+  explanation?: string | null;
+}
+
+export interface AvailableExamFilter {
+  examId: number;
+  title: string;
+}
+
+export interface WrongQuestionsListResponse {
+  items: WrongQuestionItem[];
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  totalAllWrongCount: number;
+  unmasteredCount: number;
+  totalPages: number;
+  availableExams: AvailableExamFilter[];
+  availableCategories: string[];
+}
+
+export interface PracticeWrongQuestionResponse {
+  questionId: number;
+  selectedOption: string;
+  isCorrect: boolean;
+  explanation?: string | null;
+  mastered: boolean;
+  dismissed: boolean;
+  attemptCount: number;
+}
+
+export interface DismissWrongQuestionResponse {
+  questionId: number;
+  mastered: boolean;
+  dismissed: boolean;
+}
+
+export interface AskWrongQuestionAiResponse {
+  questionId: number;
+  mode: 'hint' | 'explain' | string;
+  answer: string;
+}
+
+export interface WrongQuestionsQueryParams {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  examId?: number;
+  category?: string;
+}
+
 export const examResultsApi = {
   start: (examId: number) => api.post('/ExamResults/start', { examId }),
   getSession: (resultId: number) => api.get(`/ExamResults/${resultId}/session`),
@@ -56,6 +130,16 @@ export const examResultsApi = {
     api.post(`/ExamResults/${resultId}/submit`, { answers }),
   getResult: (resultId: number) => api.get(`/ExamResults/${resultId}`),
   getHistory: () => api.get('/ExamResults/my-history'),
+  getWrongQuestions: (params?: WrongQuestionsQueryParams) =>
+    api.get<WrongQuestionsListResponse>('/ExamResults/wrong-questions', { params }),
+  practiceWrongQuestion: (questionId: number, selectedOption: string) =>
+    api.post<PracticeWrongQuestionResponse>(`/ExamResults/wrong-questions/${questionId}/practice`, {
+      selectedOption,
+    }),
+  dismissWrongQuestion: (questionId: number) =>
+    api.post<DismissWrongQuestionResponse>(`/ExamResults/wrong-questions/${questionId}/dismiss`),
+  askWrongQuestionAi: (questionId: number) =>
+    api.post<AskWrongQuestionAiResponse>(`/ExamResults/wrong-questions/${questionId}/ask-ai`),
 };
 
 export const chatbotApi = {

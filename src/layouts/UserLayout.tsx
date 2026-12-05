@@ -20,6 +20,7 @@ const navItems = [
   { to: '/user/dashboard', label: 'Trang chủ' },
   { to: '/user/exams', label: 'Đề thi' },
   { to: '/user/history', label: 'Kết quả' },
+  { to: '/user/wrong-questions', label: 'Ôn tập câu sai' },
 ];
 
 const UserLayout = ({ children }: { children: ReactNode }) => {
