@@ -12,6 +12,7 @@ import AdminUsers from './pages/admin/AdminUsers';
 import AdminQuestions from './pages/admin/AdminQuestions.tsx';
 import AdminChatbot from './pages/admin/AdminChatbot';
 import AllExams from './pages/user/AllExams';
+import WrongQuestions from './pages/user/WrongQuestions';
 
 const FallbackRoute = () => {
   const { user } = useAuth();
@@ -46,6 +47,7 @@ const App: React.FC = () => {
           <Route path="/user/history" element={<PrivateRoute roles={['User', 'Admin']}><History /></PrivateRoute>} />
 
           <Route path="/user/exams" element={<PrivateRoute roles={['User', 'Admin']}><AllExams /></PrivateRoute>} />
+          <Route path="/user/wrong-questions" element={<PrivateRoute roles={['User', 'Admin']}><WrongQuestions /></PrivateRoute>} />
 
           <Route path="/admin/dashboard" element={<PrivateRoute roles={['Admin']}><AdminDashboard /></PrivateRoute>} />
           <Route path="/admin/exams" element={<PrivateRoute roles={['Admin']}><AdminExams /></PrivateRoute>} />
