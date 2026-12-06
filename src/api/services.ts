@@ -5,18 +5,75 @@ export const authApi = {
     api.post('/Auth/login', { username, password }),
 };
 
+export interface AdminExamsQueryParams {
+  page?: number;
+  pageSize?: number;
+  scope?: 'active' | 'archived' | 'all';
+  status?: 'All' | 'Draft' | 'Published' | 'Archived';
+  category?: string;
+  level?: string;
+  search?: string;
+  source?: 'admin' | 'ai' | 'all';
+  attemptFilter?: 'all' | 'none' | 'has_attempts';
+  sort?: 'created_desc' | 'created_asc' | 'attempts_desc';
+}
+
+export interface AdminExamItem {
+  examId: number;
+  title: string;
+  description?: string;
+  category: string;
+  level: string;
+  timeLimit: number;
+  totalScore: number;
+  status: string;
+  createdBy?: string;
+  createdAt: string;
+  approvedBy?: number | null;
+  approvedAt?: string | null;
+  approvedByName?: string | null;
+  questionCount?: number;
+  attemptCount?: number;
+}
+
+export interface AdminExamsPagedResponse {
+  items: AdminExamItem[];
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  totalPages: number;
+  counts?: {
+    activeAdmin: number;
+    activeAi: number;
+    archived: number;
+  };
+  categories?: string[];
+}
+
 export const examsApi = {
   getAll: () => api.get('/Exams'),
+  getAdminList: (params?: AdminExamsQueryParams) =>
+    api.get<AdminExamsPagedResponse>('/Exams/admin', { params }),
   getById: (id: number) => api.get(`/Exams/${id}`),
   getFull: (id: number) => api.get(`/Exams/${id}/full`),
   create: (data: object) => api.post('/Exams', data),
   createFull: (data: object) => api.post('/Exams/full', data),
   update: (id: number, data: object) => api.put(`/Exams/${id}`, data),
+  approve: (id: number) => api.post(`/Exams/${id}/approve`),
+  archive: (id: number) => api.post(`/Exams/${id}/archive`),
+  restore: (id: number) => api.post(`/Exams/${id}/restore`),
   delete: (id: number) => api.delete(`/Exams/${id}`),
-  addQuestion: (examId: number, questionId: number) => api.post(`/Exams/${examId}/questions/${questionId}`),
+  addQuestion: (examId: number, questionId: number, index?: number) =>
+    api.post(`/Exams/${examId}/questions/${questionId}`, null, {
+      params: index !== undefined ? { index } : undefined,
+    }),
   removeQuestion: (examId: number, questionId: number) => api.delete(`/Exams/${examId}/questions/${questionId}`),
-  getAvailableQuestions: (examId: number) => api.get(`/Exams/${examId}/available-questions`),
+  getAvailableQuestions: (
+    examId: number,
+    params?: { includeAllLevels?: boolean; level?: string; category?: string }
+  ) => api.get(`/Exams/${examId}/available-questions`, { params }),
   reorderQuestions: (examId: number, orderedQuestionIds: number[]) => api.put(`/Exams/${examId}/questions/reorder`, orderedQuestionIds),
+  exportExam: (examId: number) => api.get(`/Exams/${examId}/export`, { responseType: 'blob' }),
   parseVisionSmart: (formData: FormData) => api.post('/Exams/parse-vision-smart', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 300000, // 5 phút — Vision AI tốn thời gian
