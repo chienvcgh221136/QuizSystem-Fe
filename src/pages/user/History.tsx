@@ -209,6 +209,8 @@ const HistoryPage: React.FC = () => {
                 </div>
               );
 
+              const isInProgress = item.status === 'In_Progress';
+
               return isCompleted ? (
                 <button
                   key={item.resultId}
@@ -218,6 +220,20 @@ const HistoryPage: React.FC = () => {
                 >
                   {content}
                 </button>
+              ) : isInProgress ? (
+                <div
+                  key={item.resultId}
+                  className="px-4 sm:px-5 py-4 bg-amber-50/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex-1 min-w-0">{content}</div>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/user/exam/${item.resultId}/${item.examId}`)}
+                    className="self-end sm:self-center shrink-0 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/40"
+                  >
+                    Tiếp tục làm bài
+                  </button>
+                </div>
               ) : (
                 <div key={item.resultId} className="px-4 sm:px-5 py-4 bg-slate-50/40">
                   {content}

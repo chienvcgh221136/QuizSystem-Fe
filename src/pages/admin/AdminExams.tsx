@@ -1,23 +1,36 @@
-import React, { useEffect, useId, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import AdminLayout from '../../layouts/AdminLayout';
-import { examsApi, questionsApi } from '../../api/services';
-import { Plus, Pencil, Trash2, Search, Check, ArrowUp, ArrowDown, AlertCircle, Loader2, FileText, Download } from 'lucide-react';
+import { examsApi, questionsApi, type AdminExamItem } from '../../api/services';
+import {
+  Plus,
+  Pencil,
+  Trash2,
+  Search,
+  Check,
+  CheckCircle2,
+  ArrowUp,
+  ArrowDown,
+  AlertCircle,
+  Loader2,
+  FileText,
+  Download,
+  ListChecks,
+  Archive,
+  RotateCcw,
+} from 'lucide-react';
 import { stripCreatedByAI } from '../../utils/strings';
 import { getImageUrl } from '../../utils/imageUrl';
 import { Modal, ConfirmDialog, Toast, Badge } from '../../components/ui';
 
-interface Exam {
-  examId: number;
-  title: string;
-  description?: string;
-  category: string;
-  level: string;
-  timeLimit: number;
-  totalScore: number;
-  status: string;
-  createdBy?: string;
-  createdAt: string;
-}
+const FIXED_TOTAL_SCORE = 10;
+const MIN_TIME_LIMIT = 15;
+const MAX_TIME_LIMIT = 120;
+const MIN_QUESTION_COUNT = 10;
+const MAX_QUESTION_COUNT = 100;
+const PAGE_SIZE = 20;
+const LEVELS = ['Sơ cấp', 'Trung cấp', 'Cao cấp'] as const;
+
+type Exam = AdminExamItem;
 
 interface Question {
   questionId: number;
@@ -30,20 +43,57 @@ interface Question {
   optionC?: string;
   optionD?: string;
   correctOption?: string;
+  explanation?: string;
   imageUrl?: string;
 }
+
+interface ExamFormState {
+  title: string;
+  description: string;
+  category: string;
+  customCategory: string;
+  useCustomCategory: boolean;
+  level: string;
+  timeLimit: number;
+  status: string;
+  questionMode: 'auto' | 'manual';
+  questionCount: number;
+}
+
+const getApiErrorMessage = (err: unknown, fallback: string): string => {
+  const axiosErr = err as { response?: { data?: { message?: string } } };
+  const msg = axiosErr?.response?.data?.message;
+  return typeof msg === 'string' && msg.trim() ? msg : fallback;
+};
+
+const buildSafeExportFilename = (title: string): string => {
+  const cleaned = (title || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return `DeThi_${cleaned || 'Export'}.xlsx`;
+};
 
 const OptionRow = ({ letter, text, isCorrect }: { letter: string; text?: string; isCorrect: boolean }) => {
   if (!text) return null;
   return (
-    <div className={`flex items-start gap-2 px-2.5 py-1.5 rounded-lg text-xs ${
-      isCorrect
-        ? 'bg-green-50 border border-green-200 text-green-800 font-semibold'
-        : 'bg-gray-50 border border-gray-100 text-gray-600'
-    }`}>
-      <span className={`shrink-0 w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center mt-0.5 ${
-        isCorrect ? 'bg-green-500 text-white' : 'bg-gray-200 text-gray-500'
-      }`}>{letter}</span>
+    <div
+      className={`flex items-start gap-2 px-2.5 py-1.5 rounded-lg text-xs ${
+        isCorrect
+          ? 'bg-green-50 border border-green-200 text-green-800 font-semibold'
+          : 'bg-gray-50 border border-gray-100 text-gray-600'
+      }`}
+    >
+      <span
+        className={`shrink-0 w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center mt-0.5 ${
+          isCorrect ? 'bg-green-500 text-white' : 'bg-gray-200 text-gray-500'
+        }`}
+      >
+        {letter}
+      </span>
       <span className="leading-relaxed flex-1">{text}</span>
       {isCorrect && <Check size={12} className="ml-auto shrink-0 mt-0.5 text-green-600" />}
     </div>
@@ -55,47 +105,97 @@ const QuestionImg = ({ url }: { url?: string | null }) => {
   if (!src) return null;
   return (
     <div className="rounded-lg overflow-hidden border border-gray-200 bg-gray-50">
-      <img src={src} alt="Ảnh câu hỏi" className="w-full max-h-40 object-contain" onError={e => { (e.target as HTMLImageElement).parentElement!.style.display = 'none'; }} />
+      <img
+        src={src}
+        alt="Ảnh câu hỏi"
+        className="w-full max-h-40 object-contain"
+        onError={(e) => {
+          (e.target as HTMLImageElement).parentElement!.style.display = 'none';
+        }}
+      />
     </div>
   );
 };
 
 const AdminExams: React.FC = () => {
   const [exams, setExams] = useState<Exam[]>([]);
+  const [questionCategories, setQuestionCategories] = useState<string[]>([]);
+  const [examCategories, setExamCategories] = useState<string[]>([]);
+
+  // Area & Filters (server-side)
+  const [viewMode, setViewMode] = useState<'active' | 'archived'>('active');
   const [activeTab, setActiveTab] = useState<'admin' | 'ai'>('admin');
   const [search, setSearch] = useState('');
-  const [qSearch, setQSearch] = useState('');
-  const [bSearch, setBSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'Draft' | 'Published'>('All');
+  const [categoryFilter, setCategoryFilter] = useState('All');
+  const [levelFilter, setLevelFilter] = useState('All');
+  const [attemptFilter, setAttemptFilter] = useState<'all' | 'none' | 'has_attempts'>('all');
+  const [sortOrder, setSortOrder] = useState<'created_desc' | 'created_asc' | 'attempts_desc'>('created_desc');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+  const [counts, setCounts] = useState({ activeAdmin: 0, activeAi: 0, archived: 0 });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  // Create / Edit modal state
   const [showModal, setShowModal] = useState(false);
   const [editExam, setEditExam] = useState<Exam | null>(null);
-  const [form, setForm] = useState({ title: '', description: '', category: '', level: 'Trung cấp', timeLimit: 30, totalScore: 100, status: 'Draft', questionCount: 10 });
+  const [form, setForm] = useState<ExamFormState>({
+    title: '',
+    description: '',
+    category: '',
+    customCategory: '',
+    useCustomCategory: false,
+    level: 'Trung cấp',
+    timeLimit: 30,
+    status: 'Draft',
+    questionMode: 'auto',
+    questionCount: MIN_QUESTION_COUNT,
+  });
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  // Manage questions modal state
   const [managingExam, setManagingExam] = useState<Exam | null>(null);
   const [examQuestions, setExamQuestions] = useState<Question[]>([]);
   const [availableQuestions, setAvailableQuestions] = useState<Question[]>([]);
   const [loadingQuestions, setLoadingQuestions] = useState(false);
-  const dragSrc = useRef<{ source: 'bank' | 'exam' | null, questionId: number | null }>({ source: null, questionId: null });
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
-  const [categories, setCategories] = useState<string[]>([]);
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState('');
-  const [loadError, setLoadError] = useState('');
   const [manageError, setManageError] = useState('');
+  const [qSearch, setQSearch] = useState('');
+  const [bSearch, setBSearch] = useState('');
+  const [bankLevelFilter, setBankLevelFilter] = useState<string>('All');
+  const [bankShowAllCategories, setBankShowAllCategories] = useState(false);
+  const [busyQuestionId, setBusyQuestionId] = useState<number | null>(null);
   const [reordering, setReordering] = useState(false);
-  const [deleteExamId, setDeleteExamId] = useState<number | null>(null);
-  const [deleting, setDeleting] = useState(false);
-  const [toast, setToast] = useState<{ message: string; variant: 'success' | 'error' | 'warning' | 'info' } | null>(null);
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 20;
+  const dragSrc = useRef<{ source: 'bank' | 'exam' | null; questionId: number | null }>({
+    source: null,
+    questionId: null,
+  });
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [activeTab, search]);
+  // Approve / Archive / Restore / Delete / Export state
+  const [approveTarget, setApproveTarget] = useState<Exam | null>(null);
+  const [approving, setApproving] = useState(false);
+  const [archiveTarget, setArchiveTarget] = useState<Exam | null>(null);
+  const [archiving, setArchiving] = useState(false);
+  const [restoreTarget, setRestoreTarget] = useState<Exam | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Exam | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [exportingId, setExportingId] = useState<number | null>(null);
+
+  const [toast, setToast] = useState<{
+    message: string;
+    variant: 'success' | 'error' | 'warning' | 'info';
+  } | null>(null);
 
   const searchInputId = useId();
   const titleInputId = useId();
   const descInputId = useId();
   const categorySelectId = useId();
+  const customCategoryInputId = useId();
   const levelSelectId = useId();
   const timeInputId = useId();
   const scoreInputId = useId();
@@ -104,108 +204,327 @@ const AdminExams: React.FC = () => {
   const qSearchInputId = useId();
   const bSearchInputId = useId();
 
+  const debouncedSearchRef = useRef('');
+
   useEffect(() => {
-    const fetchData = async () => {
-      setLoadError('');
+    if (search === debouncedSearchRef.current) return;
+    const timer = window.setTimeout(() => {
+      debouncedSearchRef.current = search;
+      setDebouncedSearch(search);
+      setCurrentPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    const loadQuestionCats = async () => {
       try {
-        const r = await examsApi.getAll();
-        const sorted = (r.data as Exam[]).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-        setExams(sorted);
         const catRes = await questionsApi.getCategories();
-        setCategories(catRes.data);
-        setForm(prev => {
-          if (catRes.data.length > 0 && !prev.category) return { ...prev, category: catRes.data[0] };
-          return prev;
-        });
+        if (Array.isArray(catRes.data)) {
+          setQuestionCategories(catRes.data as string[]);
+        }
       } catch (e) {
-        console.error(e);
-        setLoadError('Không thể tải danh sách đề thi. Vui lòng thử lại.');
-      } finally {
-        setLoading(false);
+        console.error('Không thể tải danh mục câu hỏi:', e);
       }
     };
-    fetchData();
+    void loadQuestionCats();
   }, []);
 
-  const refresh = () => {
+  const fetchExamsPage = useCallback(
+    async (isMounted?: () => boolean) => {
+      try {
+        const res = await examsApi.getAdminList({
+          page: currentPage,
+          pageSize: PAGE_SIZE,
+          scope: viewMode,
+          status: viewMode === 'active' ? statusFilter : 'Archived',
+          source: viewMode === 'active' ? activeTab : 'all',
+          category: categoryFilter,
+          level: levelFilter,
+          search: debouncedSearch.trim() || undefined,
+          attemptFilter: viewMode === 'archived' ? attemptFilter : 'all',
+          sort: viewMode === 'archived' ? sortOrder : 'created_desc',
+        });
+
+        if (isMounted && !isMounted()) return;
+
+        const data = res.data;
+        const items = Array.isArray(data?.items) ? data.items : [];
+        setExams(items);
+        setTotalCount(data?.totalCount ?? 0);
+        setTotalPages(data?.totalPages ?? 0);
+        if (data?.counts) {
+          setCounts({
+            activeAdmin: data.counts.activeAdmin ?? 0,
+            activeAi: data.counts.activeAi ?? 0,
+            archived: data.counts.archived ?? 0,
+          });
+        }
+        if (Array.isArray(data?.categories)) {
+          setExamCategories(data.categories);
+        }
+        setLoadError('');
+      } catch (e) {
+        console.error(e);
+        if (isMounted && !isMounted()) return;
+        setLoadError('Không thể tải danh sách đề thi. Vui lòng thử lại.');
+      } finally {
+        if (!isMounted || isMounted()) {
+          setLoading(false);
+        }
+      }
+    },
+    [
+      currentPage,
+      viewMode,
+      activeTab,
+      statusFilter,
+      categoryFilter,
+      levelFilter,
+      debouncedSearch,
+      attemptFilter,
+      sortOrder,
+    ]
+  );
+
+  useEffect(() => {
+    let active = true;
+    const run = async () => {
+      await fetchExamsPage(() => active);
+    };
+    void run();
+    return () => {
+      active = false;
+    };
+  }, [fetchExamsPage]);
+
+  const refresh = async () => {
     setLoading(true);
     setLoadError('');
-    examsApi.getAll().then(r => {
-      const sorted = (r.data as Exam[]).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      setExams(sorted);
-    }).catch((e) => {
-      console.error(e);
-      setLoadError('Không thể tải danh sách đề thi. Vui lòng thử lại.');
-    }).finally(() => setLoading(false));
+    await fetchExamsPage();
   };
+
+  const allKnownCategories = useMemo(() => {
+    const set = new Set<string>();
+    questionCategories.forEach((c) => {
+      if (c && c.trim()) set.add(c.trim());
+    });
+    examCategories.forEach((c) => {
+      if (c && c.trim()) set.add(c.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
+  }, [questionCategories, examCategories]);
 
   const openCreate = () => {
     setEditExam(null);
     setFormError('');
-    setForm({ title: '', description: '', category: categories[0] || '', level: 'Trung cấp', timeLimit: 30, totalScore: 100, status: 'Draft', questionCount: 10 });
+    const defaultCat = allKnownCategories[0] || '';
+    setForm({
+      title: '',
+      description: '',
+      category: defaultCat,
+      customCategory: '',
+      useCustomCategory: allKnownCategories.length === 0,
+      level: 'Trung cấp',
+      timeLimit: 30,
+      status: 'Draft',
+      questionMode: 'auto',
+      questionCount: MIN_QUESTION_COUNT,
+    });
     setShowModal(true);
   };
 
   const openEdit = (exam: Exam) => {
     setEditExam(exam);
     setFormError('');
-    setForm({ title: stripCreatedByAI(exam.title), description: exam.description || '', category: exam.category, level: exam.level, timeLimit: exam.timeLimit, totalScore: exam.totalScore, status: exam.status, questionCount: 0 });
+    const cat = (exam.category || '').trim();
+    const matchedCat = allKnownCategories.find((c) => c.toLowerCase() === cat.toLowerCase());
+    setForm({
+      title: stripCreatedByAI(exam.title),
+      description: exam.description || '',
+      category: matchedCat ?? '',
+      customCategory: matchedCat ? '' : cat,
+      useCustomCategory: !matchedCat && Boolean(cat),
+      level: LEVELS.includes(exam.level as (typeof LEVELS)[number]) ? exam.level : 'Trung cấp',
+      timeLimit: Math.min(MAX_TIME_LIMIT, Math.max(MIN_TIME_LIMIT, exam.timeLimit || MIN_TIME_LIMIT)),
+      status: exam.status || 'Draft',
+      questionMode: 'manual',
+      questionCount: 0,
+    });
     setShowModal(true);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.title.trim()) {
+    const trimmedTitle = form.title.trim();
+    if (!trimmedTitle) {
       setFormError('Vui lòng nhập tên đề thi.');
       return;
     }
-    if (!form.category.trim()) {
-      setFormError('Vui lòng chọn danh mục.');
+    if (trimmedTitle.length > 255) {
+      setFormError('Tên đề thi không được vượt quá 255 ký tự.');
       return;
     }
-    if (form.timeLimit <= 0 || form.totalScore <= 0) {
-      setFormError('Thời gian làm bài và tổng điểm phải lớn hơn 0.');
+
+    const resolvedCategory = (form.useCustomCategory ? form.customCategory : form.category).trim();
+    if (!resolvedCategory) {
+      setFormError('Vui lòng chọn hoặc nhập danh mục.');
       return;
+    }
+    if (resolvedCategory.length > 50) {
+      setFormError('Danh mục không được vượt quá 50 ký tự.');
+      return;
+    }
+
+    if (!Number.isInteger(form.timeLimit) || form.timeLimit < MIN_TIME_LIMIT || form.timeLimit > MAX_TIME_LIMIT) {
+      setFormError(`Thời gian làm bài phải là số nguyên từ ${MIN_TIME_LIMIT} đến ${MAX_TIME_LIMIT} phút.`);
+      return;
+    }
+
+    if (!editExam && form.questionMode === 'auto') {
+      if (
+        !Number.isInteger(form.questionCount) ||
+        form.questionCount < MIN_QUESTION_COUNT ||
+        form.questionCount > MAX_QUESTION_COUNT
+      ) {
+        setFormError(
+          `Số lượng câu hỏi tự động phải từ ${MIN_QUESTION_COUNT} đến ${MAX_QUESTION_COUNT} câu.`
+        );
+        return;
+      }
     }
 
     setFormError('');
     setSaving(true);
     try {
       if (editExam) {
-        await examsApi.update(editExam.examId, { ...form, examId: editExam.examId });
+        await examsApi.update(editExam.examId, {
+          examId: editExam.examId,
+          title: trimmedTitle,
+          description: form.description.trim() || null,
+          category: resolvedCategory,
+          level: form.level,
+          timeLimit: form.timeLimit,
+          totalScore: FIXED_TOTAL_SCORE,
+          status: form.status,
+        });
         setToast({ message: 'Cập nhật đề thi thành công.', variant: 'success' });
       } else {
-        await examsApi.create(form);
-        setToast({ message: 'Tạo đề thi mới thành công.', variant: 'success' });
+        const res = await examsApi.create({
+          title: trimmedTitle,
+          description: form.description.trim() || null,
+          category: resolvedCategory,
+          level: form.level,
+          timeLimit: form.timeLimit,
+          totalScore: FIXED_TOTAL_SCORE,
+          status: 'Draft',
+          questionCount: form.questionMode === 'auto' ? form.questionCount : 0,
+        });
+        const warning = res.data?.warning as string | undefined;
+        if (warning) {
+          setToast({ message: `Đã tạo Bản nháp. Lưu ý: ${warning}`, variant: 'warning' });
+        } else {
+          setToast({
+            message: 'Tạo đề thi Bản nháp thành công. Hãy kiểm tra câu hỏi và Duyệt để đăng.',
+            variant: 'success',
+          });
+        }
       }
       setShowModal(false);
-      refresh();
+      await refresh();
     } catch (err) {
       console.error(err);
-      setFormError('Không thể lưu đề thi. Vui lòng kiểm tra dữ liệu và thử lại.');
-    } finally { setSaving(false); }
+      setFormError(getApiErrorMessage(err, 'Không thể lưu đề thi. Vui lòng kiểm tra dữ liệu và thử lại.'));
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const openManage = async (exam: Exam) => {
+  const fetchManageData = useCallback(
+    async (
+      exam: Exam,
+      options?: { silent?: boolean; level?: string; showAllCategories?: boolean }
+    ) => {
+      const silent = options?.silent ?? false;
+      const lvl = options?.level ?? bankLevelFilter;
+      const allCats = options?.showAllCategories ?? bankShowAllCategories;
+
+      if (!silent) {
+        setLoadingQuestions(true);
+      }
+      setManageError('');
+      try {
+        const [full, avail] = await Promise.all([
+          examsApi.getFull(exam.examId),
+          examsApi.getAvailableQuestions(exam.examId, {
+            includeAllLevels: lvl === 'All',
+            level: lvl,
+            category: allCats ? 'All' : undefined,
+          }),
+        ]);
+        const nextQuestions = Array.isArray(full.data?.questions)
+          ? (full.data.questions as Question[])
+          : [];
+        setExamQuestions(nextQuestions);
+        setAvailableQuestions(Array.isArray(avail.data) ? (avail.data as Question[]) : []);
+        setExams((prev) =>
+          prev.map((item) =>
+            item.examId === exam.examId ? { ...item, questionCount: nextQuestions.length } : item
+          )
+        );
+      } catch (e) {
+        console.error(e);
+        setManageError('Không thể tải danh sách câu hỏi của đề thi.');
+      } finally {
+        if (!silent) {
+          setLoadingQuestions(false);
+        }
+      }
+    },
+    [bankLevelFilter, bankShowAllCategories]
+  );
+
+  const openManage = (exam: Exam) => {
     setManagingExam(exam);
+    setExamQuestions([]);
+    setAvailableQuestions([]);
+    setQSearch('');
+    setBSearch('');
+    setBankLevelFilter('All');
+    setBankShowAllCategories(false);
+    setDragOverIndex(null);
+    void fetchManageData(exam, { silent: false, level: 'All', showAllCategories: false });
+  };
+
+  const closeManage = () => {
+    setManagingExam(null);
+    setExamQuestions([]);
+    setAvailableQuestions([]);
+    setQSearch('');
+    setBSearch('');
     setManageError('');
-    setLoadingQuestions(true);
-    try {
-      const [full, avail] = await Promise.all([
-        examsApi.getFull(exam.examId),
-        examsApi.getAvailableQuestions(exam.examId)
-      ]);
-      setExamQuestions(full.data.questions);
-      setAvailableQuestions(avail.data);
-    } catch (e) {
-      console.error(e);
-      setManageError('Không thể tải danh sách câu hỏi của đề thi.');
-    } finally { setLoadingQuestions(false); }
+    setDragOverIndex(null);
+  };
+
+  const handleBankFilterChange = (nextLevel: string, nextAllCats: boolean) => {
+    setBankLevelFilter(nextLevel);
+    setBankShowAllCategories(nextAllCats);
+    if (managingExam) {
+      void fetchManageData(managingExam, {
+        silent: false,
+        level: nextLevel,
+        showAllCategories: nextAllCats,
+      });
+    }
   };
 
   const handleDragStart = (source: 'bank' | 'exam', questionId: number, e: React.DragEvent) => {
     dragSrc.current = { source, questionId };
-    try { e.dataTransfer.setData('text/plain', JSON.stringify({ source, questionId })); } catch (err) { console.debug('drag not supported', err); }
+    try {
+      e.dataTransfer.setData('text/plain', JSON.stringify({ source, questionId }));
+    } catch (err) {
+      console.debug('drag not supported', err);
+    }
     e.dataTransfer.effectAllowed = 'move';
   };
 
@@ -217,112 +536,258 @@ const AdminExams: React.FC = () => {
 
   const handleDropOnItem = async (index: number, e: React.DragEvent) => {
     e.preventDefault();
-    let payload;
-    try { payload = JSON.parse(e.dataTransfer.getData('text/plain')); } catch { payload = dragSrc.current; }
-    if (!payload || !managingExam) return;
-    const qId = payload.questionId as number;
-    if (payload.source === 'bank') {
-      await examsApi.addQuestion(managingExam.examId, qId);
-    } else if (payload.source === 'exam') {
-      const ids = examQuestions.map(q => q.questionId);
-      const fromIdx = ids.indexOf(qId);
-      if (fromIdx === -1) return;
-      ids.splice(fromIdx, 1);
-      ids.splice(index, 0, qId);
-      await examsApi.reorderQuestions(managingExam.examId, ids);
+    let payload: { source: 'bank' | 'exam' | null; questionId: number | null } | null;
+    try {
+      payload = JSON.parse(e.dataTransfer.getData('text/plain'));
+    } catch {
+      payload = dragSrc.current;
     }
-    setDragOverIndex(null);
-    openManage(managingExam);
+    if (!payload?.questionId || !managingExam) {
+      setDragOverIndex(null);
+      return;
+    }
+
+    const qId = payload.questionId;
+    if (payload.source === 'bank' && examQuestions.length >= MAX_QUESTION_COUNT) {
+      setDragOverIndex(null);
+      dragSrc.current = { source: null, questionId: null };
+      setToast({
+        message: `Mỗi đề thi chỉ được có tối đa ${MAX_QUESTION_COUNT} câu hỏi.`,
+        variant: 'error',
+      });
+      return;
+    }
+
+    try {
+      if (payload.source === 'bank') {
+        await examsApi.addQuestion(managingExam.examId, qId, index + 1);
+      } else if (payload.source === 'exam') {
+        const ids = examQuestions.map((q) => q.questionId);
+        const fromIdx = ids.indexOf(qId);
+        if (fromIdx === -1 || fromIdx === index) return;
+        ids.splice(fromIdx, 1);
+        ids.splice(index, 0, qId);
+        await examsApi.reorderQuestions(managingExam.examId, ids);
+      }
+      await fetchManageData(managingExam, { silent: true });
+    } catch (err) {
+      console.error(err);
+      setToast({
+        message: getApiErrorMessage(err, 'Không thể cập nhật câu hỏi trong đề.'),
+        variant: 'error',
+      });
+    } finally {
+      setDragOverIndex(null);
+      dragSrc.current = { source: null, questionId: null };
+    }
   };
 
   const handleDropOnListEnd = async (e: React.DragEvent) => {
     e.preventDefault();
-    let payload;
-    try { payload = JSON.parse(e.dataTransfer.getData('text/plain')); } catch { payload = dragSrc.current; }
-    if (!payload || !managingExam) return;
-    const qId = payload.questionId as number;
-    if (payload.source === 'bank') {
-      await examsApi.addQuestion(managingExam.examId, qId);
-    } else if (payload.source === 'exam') {
-      const ids = examQuestions.map(q => q.questionId).filter(id => id !== qId);
-      ids.push(qId);
-      await examsApi.reorderQuestions(managingExam.examId, ids);
+    let payload: { source: 'bank' | 'exam' | null; questionId: number | null } | null;
+    try {
+      payload = JSON.parse(e.dataTransfer.getData('text/plain'));
+    } catch {
+      payload = dragSrc.current;
     }
-    setDragOverIndex(null);
-    openManage(managingExam);
+    if (!payload?.questionId || !managingExam) {
+      setDragOverIndex(null);
+      return;
+    }
+
+    const qId = payload.questionId;
+    if (payload.source === 'bank' && examQuestions.length >= MAX_QUESTION_COUNT) {
+      setDragOverIndex(null);
+      dragSrc.current = { source: null, questionId: null };
+      setToast({
+        message: `Mỗi đề thi chỉ được có tối đa ${MAX_QUESTION_COUNT} câu hỏi.`,
+        variant: 'error',
+      });
+      return;
+    }
+
+    try {
+      if (payload.source === 'bank') {
+        await examsApi.addQuestion(managingExam.examId, qId);
+      } else if (payload.source === 'exam') {
+        const ids = examQuestions.map((q) => q.questionId).filter((id) => id !== qId);
+        ids.push(qId);
+        await examsApi.reorderQuestions(managingExam.examId, ids);
+      }
+      await fetchManageData(managingExam, { silent: true });
+    } catch (err) {
+      console.error(err);
+      setToast({
+        message: getApiErrorMessage(err, 'Không thể cập nhật câu hỏi trong đề.'),
+        variant: 'error',
+      });
+    } finally {
+      setDragOverIndex(null);
+      dragSrc.current = { source: null, questionId: null };
+    }
   };
 
   const handleAddQuestion = async (qId: number) => {
-    if (!managingExam) return;
+    if (!managingExam || busyQuestionId !== null) return;
+    if (examQuestions.length >= MAX_QUESTION_COUNT) {
+      setToast({
+        message: `Mỗi đề thi chỉ được có tối đa ${MAX_QUESTION_COUNT} câu hỏi.`,
+        variant: 'error',
+      });
+      return;
+    }
+    setBusyQuestionId(qId);
     try {
       await examsApi.addQuestion(managingExam.examId, qId);
-      openManage(managingExam);
+      await fetchManageData(managingExam, { silent: true });
     } catch (e) {
       console.error(e);
-      setToast({ message: 'Không thể thêm câu hỏi vào đề.', variant: 'error' });
+      setToast({
+        message: getApiErrorMessage(e, 'Không thể thêm câu hỏi vào đề.'),
+        variant: 'error',
+      });
+    } finally {
+      setBusyQuestionId(null);
     }
   };
 
   const handleRemoveQuestion = async (qId: number) => {
-    if (!managingExam) return;
+    if (!managingExam || busyQuestionId !== null) return;
+    setBusyQuestionId(qId);
     try {
       await examsApi.removeQuestion(managingExam.examId, qId);
-      openManage(managingExam);
+      await fetchManageData(managingExam, { silent: true });
     } catch (e) {
       console.error(e);
-      setToast({ message: 'Không thể xóa câu hỏi khỏi đề.', variant: 'error' });
+      setToast({
+        message: getApiErrorMessage(e, 'Không thể xóa câu hỏi khỏi đề.'),
+        variant: 'error',
+      });
+    } finally {
+      setBusyQuestionId(null);
     }
   };
 
   const handleMoveQuestion = async (index: number, direction: 'up' | 'down') => {
-    if (!managingExam || reordering) return;
+    if (!managingExam || reordering || qSearch.trim()) return;
     const targetIdx = direction === 'up' ? index - 1 : index + 1;
     if (targetIdx < 0 || targetIdx >= examQuestions.length) return;
 
-    const ids = examQuestions.map(q => q.questionId);
+    const ids = examQuestions.map((q) => q.questionId);
     const [moved] = ids.splice(index, 1);
     ids.splice(targetIdx, 0, moved);
 
     setReordering(true);
     try {
       await examsApi.reorderQuestions(managingExam.examId, ids);
-      await openManage(managingExam);
+      await fetchManageData(managingExam, { silent: true });
     } catch (e) {
       console.error(e);
-      setToast({ message: 'Không thể cập nhật thứ tự câu hỏi.', variant: 'error' });
+      setToast({
+        message: getApiErrorMessage(e, 'Không thể cập nhật thứ tự câu hỏi.'),
+        variant: 'error',
+      });
     } finally {
       setReordering(false);
     }
   };
 
-  const confirmDelete = async () => {
-    if (deleteExamId === null) return;
-    setDeleting(true);
+  const confirmApprove = async () => {
+    if (!approveTarget) return;
+    setApproving(true);
     try {
-      await examsApi.delete(deleteExamId);
-      setDeleteExamId(null);
-      setToast({ message: 'Đã xóa đề thi.', variant: 'success' });
-      refresh();
+      await examsApi.approve(approveTarget.examId);
+      setApproveTarget(null);
+      setToast({ message: 'Đã duyệt và xuất bản đề thi thành công.', variant: 'success' });
+      await refresh();
     } catch (e) {
       console.error(e);
-      setToast({ message: 'Không thể xóa đề thi. Vui lòng thử lại.', variant: 'error' });
+      setToast({
+        message: getApiErrorMessage(e, 'Không thể duyệt đề thi. Vui lòng kiểm tra điều kiện và thử lại.'),
+        variant: 'error',
+      });
+    } finally {
+      setApproving(false);
+    }
+  };
+
+  const confirmArchive = async () => {
+    if (!archiveTarget) return;
+    setArchiving(true);
+    try {
+      await examsApi.archive(archiveTarget.examId);
+      setArchiveTarget(null);
+      setToast({ message: 'Đã chuyển đề thi vào Kho lưu trữ.', variant: 'success' });
+      await refresh();
+    } catch (e) {
+      console.error(e);
+      setToast({
+        message: getApiErrorMessage(e, 'Không thể lưu trữ đề thi. Vui lòng thử lại.'),
+        variant: 'error',
+      });
+    } finally {
+      setArchiving(false);
+    }
+  };
+
+  const confirmRestore = async () => {
+    if (!restoreTarget) return;
+    setRestoring(true);
+    try {
+      await examsApi.restore(restoreTarget.examId);
+      setRestoreTarget(null);
+      setToast({
+        message: 'Đã khôi phục đề thi về Bản nháp. Bạn có thể kiểm tra và duyệt lại trong Danh sách hoạt động.',
+        variant: 'success',
+      });
+      await refresh();
+    } catch (e) {
+      console.error(e);
+      setToast({
+        message: getApiErrorMessage(e, 'Không thể khôi phục đề thi. Vui lòng thử lại.'),
+        variant: 'error',
+      });
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await examsApi.delete(deleteTarget.examId);
+      setDeleteTarget(null);
+      setToast({ message: 'Đã xóa đề thi.', variant: 'success' });
+      if (exams.length === 1 && currentPage > 1) {
+        setCurrentPage((p) => p - 1);
+      } else {
+        await refresh();
+      }
+    } catch (e) {
+      console.error(e);
+      setDeleteTarget(null);
+      setToast({
+        message: getApiErrorMessage(e, 'Không thể xóa đề thi. Vui lòng thử lại.'),
+        variant: 'error',
+      });
     } finally {
       setDeleting(false);
     }
   };
 
   const handleExportExam = async (examId: number, title: string) => {
+    if (exportingId !== null) return;
+    setExportingId(examId);
     try {
-      const url = `${import.meta.env.VITE_API_URL}/Exams/${examId}/export?t=${new Date().getTime()}`;
-      const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+      const res = await examsApi.exportExam(examId);
+      const blob = new Blob([res.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
-      if (!res.ok) throw new Error('Network response was not ok');
-      const blob = await res.blob();
       const downloadUrl = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = downloadUrl;
-      a.download = `DeThi_${title.replace(/[^a-z0-9]/gi, '_')}.xlsx`;
+      a.download = buildSafeExportFilename(stripCreatedByAI(title));
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -330,32 +795,66 @@ const AdminExams: React.FC = () => {
     } catch (e) {
       console.error(e);
       setToast({ message: 'Có lỗi xảy ra khi xuất Excel.', variant: 'error' });
+    } finally {
+      setExportingId(null);
     }
   };
 
-  const inputCls = "w-full px-3.5 py-2.5 border border-surface-border rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 bg-surface-bg focus:bg-surface-card transition-all";
+  const switchViewMode = (mode: 'active' | 'archived') => {
+    if (mode === viewMode) return;
+    debouncedSearchRef.current = '';
+    setViewMode(mode);
+    setCurrentPage(1);
+    setSearch('');
+    setDebouncedSearch('');
+    setStatusFilter('All');
+    setCategoryFilter('All');
+    setLevelFilter('All');
+    setAttemptFilter('all');
+    setSortOrder('created_desc');
+  };
+
+  const inputCls =
+    'w-full px-3.5 py-2.5 border border-surface-border rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 bg-surface-bg focus:bg-surface-card transition-all';
 
   const isAICreated = (exam: Exam) => {
     if (exam.createdBy && exam.createdBy.trim().toLowerCase() === 'ai') return true;
     const t = (exam.title || '').toLowerCase();
-    const d = (exam.description || '').toLowerCase();
-    return t.includes('tạo bởi ai') || d.includes('tự động') || d.includes('tạo bởi ai') || t.includes('đề thi tự động');
+    return t.includes('(tạo bởi ai)') || t.includes('- tạo bởi ai') || t.startsWith('tạo bởi ai');
   };
 
-  const filteredExamQuestions = examQuestions.filter(q =>
+  const filteredExamQuestions = examQuestions.filter((q) =>
     q.content.toLowerCase().includes(qSearch.toLowerCase())
   );
-  const filteredAvailableQuestions = availableQuestions.filter(q =>
-    q.content.toLowerCase().includes(bSearch.toLowerCase())
-  );
 
-  const adminExams = exams.filter(e => !isAICreated(e));
-  const aiExams = exams.filter(e => isAICreated(e));
-  const visibleExams = (activeTab === 'admin' ? adminExams : aiExams).filter(e =>
-    e.title?.toLowerCase().includes(search.toLowerCase()) || e.category?.toLowerCase().includes(search.toLowerCase())
-  );
-  const totalPages = Math.ceil(visibleExams.length / itemsPerPage);
-  const paginatedExams = visibleExams.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+  const filteredAvailableQuestions = availableQuestions.filter((q) => {
+    const keyword = bSearch.trim().toLowerCase();
+    if (!keyword) return true;
+    return (
+      q.content.toLowerCase().includes(keyword) ||
+      (q.optionA || '').toLowerCase().includes(keyword) ||
+      (q.optionB || '').toLowerCase().includes(keyword) ||
+      (q.optionC || '').toLowerCase().includes(keyword) ||
+      (q.optionD || '').toLowerCase().includes(keyword)
+    );
+  });
+
+  const approveTargetHasValidQuestions =
+    Boolean(approveTarget) &&
+    (approveTarget?.questionCount ?? 0) >= MIN_QUESTION_COUNT &&
+    (approveTarget?.questionCount ?? 0) <= MAX_QUESTION_COUNT;
+
+  const approveTargetHasValidTime =
+    Boolean(approveTarget) &&
+    (approveTarget?.timeLimit ?? 0) >= MIN_TIME_LIMIT &&
+    (approveTarget?.timeLimit ?? 0) <= MAX_TIME_LIMIT;
+
+  const canApproveTarget = approveTargetHasValidQuestions && approveTargetHasValidTime;
+
+  const isPublishedMinQuestionLocked =
+    managingExam?.status === 'Published' && examQuestions.length <= MIN_QUESTION_COUNT;
+
+  const isAtMaxQuestions = examQuestions.length >= MAX_QUESTION_COUNT;
 
   return (
     <AdminLayout>
@@ -365,7 +864,7 @@ const AdminExams: React.FC = () => {
             <Toast
               variant={toast.variant}
               message={toast.message}
-              duration={4000}
+              duration={4500}
               onClose={() => setToast(null)}
             />
           </div>
@@ -374,7 +873,9 @@ const AdminExams: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900">Quản lý Đề thi</h1>
-            <p className="text-sm text-slate-600 mt-1">Tạo, chỉnh sửa và quản lý toàn bộ đề thi.</p>
+            <p className="text-sm text-slate-600 mt-1">
+              Tạo, kiểm duyệt và quản lý đề thi (thang điểm {FIXED_TOTAL_SCORE}, thời gian {MIN_TIME_LIMIT}–{MAX_TIME_LIMIT} phút, từ {MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT} câu hỏi).
+            </p>
           </div>
           <button
             type="button"
@@ -385,41 +886,195 @@ const AdminExams: React.FC = () => {
           </button>
         </div>
 
-        <div className="relative w-full sm:max-w-xs">
-          <label htmlFor={searchInputId} className="sr-only">Tìm kiếm đề thi theo tên hoặc danh mục</label>
-          <Search size={15} aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
-          <input
-            id={searchInputId}
-            type="text"
-            placeholder="Tìm kiếm đề thi..."
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-2.5 border border-surface-border rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 bg-surface-card transition-colors"
-          />
+        {/* Khu vực chuyển đổi: Đang hoạt động vs Kho lưu trữ */}
+        <div
+          role="tablist"
+          aria-label="Khu vực quản lý đề thi"
+          className="inline-flex p-1 bg-surface-bg border border-surface-border rounded-2xl self-start gap-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'active'}
+            onClick={() => switchViewMode('active')}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+              viewMode === 'active'
+                ? 'bg-surface-card text-primary-dark shadow-sm border border-surface-border'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <FileText size={15} aria-hidden="true" />
+            <span>Đề đang hoạt động</span>
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-primary-light text-primary-dark">
+              {counts.activeAdmin + counts.activeAi}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'archived'}
+            onClick={() => switchViewMode('archived')}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+              viewMode === 'archived'
+                ? 'bg-surface-card text-slate-900 shadow-sm border border-surface-border'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Archive size={15} aria-hidden="true" />
+            <span>Kho lưu trữ</span>
+            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-700">
+              {counts.archived}
+            </span>
+          </button>
+        </div>
+
+        {/* Search & Filters */}
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3">
+          <div className="relative flex-1 min-w-[220px]">
+            <label htmlFor={searchInputId} className="sr-only">
+              Tìm kiếm đề thi theo tên hoặc danh mục
+            </label>
+            <Search
+              size={15}
+              aria-hidden="true"
+              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
+            />
+            <input
+              id={searchInputId}
+              type="text"
+              placeholder={viewMode === 'archived' ? 'Tìm trong kho lưu trữ...' : 'Tìm kiếm đề thi...'}
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+              }}
+              className="w-full pl-9 pr-4 py-2.5 border border-surface-border rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 bg-surface-card transition-colors"
+            />
+          </div>
+
+          {viewMode === 'active' && (
+            <select
+              aria-label="Lọc theo trạng thái"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as typeof statusFilter);
+                setCurrentPage(1);
+              }}
+              className="px-3.5 py-2.5 border border-surface-border rounded-xl text-sm text-slate-800 bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
+            >
+              <option value="All">Nháp &amp; Đã đăng</option>
+              <option value="Draft">Bản nháp</option>
+              <option value="Published">Đã đăng</option>
+            </select>
+          )}
+
+          <select
+            aria-label="Lọc theo danh mục"
+            value={categoryFilter}
+            onChange={(e) => {
+              setCategoryFilter(e.target.value);
+              setCurrentPage(1);
+            }}
+            className="px-3.5 py-2.5 border border-surface-border rounded-xl text-sm text-slate-800 bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
+          >
+            <option value="All">Tất cả danh mục</option>
+            {allKnownCategories.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Lọc theo cấp độ"
+            value={levelFilter}
+            onChange={(e) => {
+              setLevelFilter(e.target.value);
+              setCurrentPage(1);
+            }}
+            className="px-3.5 py-2.5 border border-surface-border rounded-xl text-sm text-slate-800 bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
+          >
+            <option value="All">Tất cả cấp độ</option>
+            {LEVELS.map((lvl) => (
+              <option key={lvl} value={lvl}>
+                {lvl}
+              </option>
+            ))}
+          </select>
+
+          {viewMode === 'archived' && (
+            <>
+              <select
+                aria-label="Lọc theo số lượt thi"
+                value={attemptFilter}
+                onChange={(e) => {
+                  setAttemptFilter(e.target.value as typeof attemptFilter);
+                  setCurrentPage(1);
+                }}
+                className="px-3.5 py-2.5 border border-surface-border rounded-xl text-sm text-slate-800 bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
+              >
+                <option value="all">Tất cả lượt thi</option>
+                <option value="none">Chưa có lượt thi (0 lượt)</option>
+                <option value="has_attempts">Đã có lượt thi</option>
+              </select>
+
+              <select
+                aria-label="Sắp xếp kho lưu trữ"
+                value={sortOrder}
+                onChange={(e) => {
+                  setSortOrder(e.target.value as typeof sortOrder);
+                  setCurrentPage(1);
+                }}
+                className="px-3.5 py-2.5 border border-surface-border rounded-xl text-sm text-slate-800 bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
+              >
+                <option value="created_desc">Mới nhất</option>
+                <option value="created_asc">Cũ nhất</option>
+                <option value="attempts_desc">Nhiều lượt thi nhất</option>
+              </select>
+            </>
+          )}
         </div>
 
         <div className="bg-surface-card border border-surface-border rounded-2xl shadow-sm overflow-hidden">
-          <div role="tablist" aria-label="Phân loại nguồn tạo đề thi" className="flex border-b border-surface-border bg-surface-bg">
-            {(['admin', 'ai'] as const).map(tab => (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === tab}
-                key={tab}
-                onClick={() => setActiveTab(tab)}
-                className={`flex-1 px-3 sm:px-5 py-3.5 text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 ${
-                  activeTab === tab
-                    ? 'text-primary-dark bg-surface-card border-b-2 border-primary'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <span>{tab === 'admin' ? 'Đề do Admin tạo' : 'Đề do AI tạo'}</span>
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-700">
-                  {tab === 'admin' ? adminExams.length : aiExams.length}
-                </span>
-              </button>
-            ))}
-          </div>
+          {viewMode === 'active' ? (
+            <div
+              role="tablist"
+              aria-label="Phân loại nguồn tạo đề thi"
+              className="flex border-b border-surface-border bg-surface-bg"
+            >
+              {(['admin', 'ai'] as const).map((tab) => (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === tab}
+                  key={tab}
+                  onClick={() => {
+                    setActiveTab(tab);
+                    setCurrentPage(1);
+                  }}
+                  className={`flex-1 px-3 sm:px-5 py-3.5 text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 ${
+                    activeTab === tab
+                      ? 'text-primary-dark bg-surface-card border-b-2 border-primary'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span>{tab === 'admin' ? 'Đề do Admin tạo' : 'Đề do AI tạo'}</span>
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-700">
+                    {tab === 'admin' ? counts.activeAdmin : counts.activeAi}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="px-4 py-3 border-b border-surface-border bg-surface-bg flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
+                <Archive size={16} className="text-slate-600" aria-hidden="true" />
+                <span>Kho lưu trữ đề thi (Archived)</span>
+              </div>
+              <p className="text-xs text-slate-600">
+                Các đề đã lưu trữ bị ẩn khỏi học viên nhưng vẫn bảo toàn lịch sử thi. Chỉ đề có 0 lượt thi mới được xóa vĩnh viễn.
+              </p>
+            </div>
+          )}
 
           <div className="p-4">
             {loading ? (
@@ -428,120 +1083,246 @@ const AdminExams: React.FC = () => {
                 <span className="text-sm font-medium">Đang tải danh sách đề thi...</span>
               </div>
             ) : loadError ? (
-              <div role="alert" className="flex flex-col items-center justify-center py-12 px-4 gap-3 bg-red-50 border border-red-200 rounded-xl text-center">
+              <div
+                role="alert"
+                className="flex flex-col items-center justify-center py-12 px-4 gap-3 bg-red-50 border border-red-200 rounded-xl text-center"
+              >
                 <AlertCircle size={26} className="text-red-600" aria-hidden="true" />
                 <p className="text-sm font-semibold text-red-800">{loadError}</p>
                 <button
                   type="button"
-                  onClick={refresh}
+                  onClick={() => void refresh()}
                   className="px-4 py-2 rounded-xl bg-surface-card border border-red-200 text-xs font-bold text-red-700 hover:bg-red-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
                 >
                   Thử lại
                 </button>
               </div>
-            ) : visibleExams.length === 0 ? (
+            ) : exams.length === 0 ? (
               <div className="text-center py-12 px-4 text-slate-600">
-                <FileText size={32} className="mx-auto text-slate-400 mb-2.5" aria-hidden="true" />
-                <p className="text-sm font-semibold text-slate-700">
-                  {activeTab === 'admin' ? 'Không có đề do Admin tạo.' : 'Không có đề do AI tạo.'}
-                </p>
+                {viewMode === 'archived' ? (
+                  <>
+                    <Archive size={32} className="mx-auto text-slate-400 mb-2.5" aria-hidden="true" />
+                    <p className="text-sm font-semibold text-slate-700">
+                      Không có đề thi nào trong Kho lưu trữ phù hợp.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <FileText size={32} className="mx-auto text-slate-400 mb-2.5" aria-hidden="true" />
+                    <p className="text-sm font-semibold text-slate-700">
+                      {activeTab === 'admin'
+                        ? 'Không có đề do Admin tạo phù hợp.'
+                        : 'Không có đề do AI tạo phù hợp.'}
+                    </p>
+                  </>
+                )}
               </div>
             ) : (
               <>
                 <div className="space-y-3">
-                  {paginatedExams.map(exam => (
-                    <div
-                      key={exam.examId}
-                      className="p-3.5 sm:p-4 border border-surface-border rounded-xl bg-surface-card shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 hover:border-primary/30 transition-colors"
-                    >
-                      <div className="flex-1 min-w-0">
-                        <div className="font-bold text-slate-900 truncate">{stripCreatedByAI(exam.title)}</div>
-                        {exam.description && (
-                          <div className="text-xs text-slate-600 truncate mt-0.5">{exam.description}</div>
-                        )}
-                      </div>
+                  {exams.map((exam) => {
+                    const qCount = exam.questionCount ?? 0;
+                    const attempts = exam.attemptCount ?? 0;
+                    const hasAttempts = attempts > 0;
+                    const hasValidQuestionCount =
+                      qCount >= MIN_QUESTION_COUNT && qCount <= MAX_QUESTION_COUNT;
 
-                      <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2.5 sm:gap-3">
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                          <Badge variant="primary">{exam.category || 'Chung'}</Badge>
-                          <span className="text-[11px] font-semibold uppercase text-slate-600">{exam.level}</span>
-                          <span className="text-[11px] font-medium text-slate-600">{exam.timeLimit} phút</span>
-                          <Badge
-                            status={
-                              exam.status === 'Published'
-                                ? 'Published'
-                                : exam.status === 'Archived'
-                                  ? 'Archived'
-                                  : 'Draft'
-                            }
-                          />
-                          {isAICreated(exam) && <Badge variant="ai">AI</Badge>}
+                    return (
+                      <div
+                        key={exam.examId}
+                        className="p-3.5 sm:p-4 border border-surface-border rounded-xl bg-surface-card shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 hover:border-primary/30 transition-colors"
+                      >
+                        <div className="flex-1 min-w-0">
+                          <div className="font-bold text-slate-900 truncate">
+                            {stripCreatedByAI(exam.title)}
+                          </div>
+                          {exam.description && (
+                            <div className="text-xs text-slate-600 truncate mt-0.5">
+                              {exam.description}
+                            </div>
+                          )}
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 mt-1">
+                            {exam.createdBy && <span>Tạo bởi: {exam.createdBy}</span>}
+                            {exam.createdAt && (
+                              <span>
+                                Ngày tạo: {new Date(exam.createdAt).toLocaleDateString('vi-VN')}
+                              </span>
+                            )}
+                            {exam.status === 'Published' && exam.approvedAt && (
+                              <span className="text-emerald-700 font-medium">
+                                Duyệt{exam.approvedByName ? ` bởi ${exam.approvedByName}` : ''}:{' '}
+                                {new Date(exam.approvedAt).toLocaleDateString('vi-VN')}
+                              </span>
+                            )}
+                            <span
+                              className={`font-medium ${
+                                hasAttempts ? 'text-slate-700' : 'text-slate-400'
+                              }`}
+                            >
+                              {attempts} lượt thi
+                            </span>
+                          </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => openManage(exam)}
-                            aria-label={`Quản lý câu hỏi cho đề ${stripCreatedByAI(exam.title)}`}
-                            title="Quản lý câu hỏi"
-                            className="w-9 h-9 rounded-xl border border-surface-border bg-surface-card flex items-center justify-center text-slate-600 hover:border-primary hover:text-primary transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                          >
-                            <Search size={15} aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEdit(exam)}
-                            aria-label={`Chỉnh sửa đề ${stripCreatedByAI(exam.title)}`}
-                            title="Sửa thông tin"
-                            className="w-9 h-9 rounded-xl border border-surface-border bg-surface-card flex items-center justify-center text-slate-600 hover:border-blue-500 hover:text-blue-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
-                          >
-                            <Pencil size={15} aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleExportExam(exam.examId, exam.title)}
-                            aria-label={`Xuất Excel đề ${stripCreatedByAI(exam.title)}`}
-                            title="Xuất Excel đề thi"
-                            className="w-9 h-9 rounded-xl border border-surface-border bg-surface-card flex items-center justify-center text-slate-600 hover:border-primary hover:text-primary transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                          >
-                            <Download size={15} aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteExamId(exam.examId)}
-                            aria-label={`Xóa đề ${stripCreatedByAI(exam.title)}`}
-                            title="Xóa đề"
-                            className="w-9 h-9 rounded-xl border border-surface-border bg-surface-card flex items-center justify-center text-slate-600 hover:border-red-400 hover:text-red-600 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
-                          >
-                            <Trash2 size={15} aria-hidden="true" />
-                          </button>
+                        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2.5 sm:gap-3">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                            <Badge variant="primary">{exam.category || 'Chung'}</Badge>
+                            <span className="text-[11px] font-semibold uppercase text-slate-600">
+                              {exam.level}
+                            </span>
+                            <span className="text-[11px] font-medium text-slate-600">
+                              {exam.timeLimit} phút
+                            </span>
+                            <span className="text-[11px] font-medium text-slate-600">
+                              {FIXED_TOTAL_SCORE} điểm
+                            </span>
+                            <Badge variant={hasValidQuestionCount ? 'info' : 'danger'}>
+                              {hasValidQuestionCount
+                                ? `${qCount} câu`
+                                : qCount > MAX_QUESTION_COUNT
+                                  ? `${qCount}/${MAX_QUESTION_COUNT} câu`
+                                  : `${qCount}/${MIN_QUESTION_COUNT} câu`}
+                            </Badge>
+                            <Badge
+                              status={
+                                exam.status === 'Published'
+                                  ? 'Published'
+                                  : exam.status === 'Archived'
+                                    ? 'Archived'
+                                    : 'Draft'
+                              }
+                              dot
+                            />
+                            {isAICreated(exam) && <Badge variant="ai">AI</Badge>}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {exam.status === 'Draft' && (
+                              <button
+                                type="button"
+                                onClick={() => setApproveTarget(exam)}
+                                aria-label={`Duyệt và đăng đề ${stripCreatedByAI(exam.title)}`}
+                                title="Duyệt & Đăng đề thi"
+                                className="h-9 px-2.5 rounded-xl border border-emerald-200 bg-emerald-50 flex items-center justify-center gap-1.5 text-emerald-700 text-xs font-bold hover:bg-emerald-600 hover:text-white hover:border-emerald-600 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+                              >
+                                <CheckCircle2 size={14} aria-hidden="true" />
+                                <span className="hidden sm:inline">Duyệt</span>
+                              </button>
+                            )}
+
+                            {exam.status === 'Archived' && (
+                              <button
+                                type="button"
+                                onClick={() => setRestoreTarget(exam)}
+                                aria-label={`Khôi phục đề ${stripCreatedByAI(exam.title)} về Bản nháp`}
+                                title="Khôi phục về Bản nháp"
+                                className="h-9 px-2.5 rounded-xl border border-blue-200 bg-blue-50 flex items-center justify-center gap-1.5 text-blue-700 text-xs font-bold hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                              >
+                                <RotateCcw size={14} aria-hidden="true" />
+                                <span className="hidden sm:inline">Khôi phục</span>
+                              </button>
+                            )}
+
+                            {exam.status !== 'Archived' && (
+                              <button
+                                type="button"
+                                onClick={() => setArchiveTarget(exam)}
+                                aria-label={`Lưu trữ đề ${stripCreatedByAI(exam.title)}`}
+                                title="Chuyển vào Kho lưu trữ"
+                                className="w-9 h-9 rounded-xl border border-surface-border bg-surface-card flex items-center justify-center text-slate-600 hover:border-amber-400 hover:text-amber-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/40"
+                              >
+                                <Archive size={15} aria-hidden="true" />
+                              </button>
+                            )}
+
+                            {exam.status !== 'Archived' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openManage(exam)}
+                                  aria-label={`Quản lý câu hỏi cho đề ${stripCreatedByAI(exam.title)}`}
+                                  title="Quản lý câu hỏi"
+                                  className="w-9 h-9 rounded-xl border border-surface-border bg-surface-card flex items-center justify-center text-slate-600 hover:border-primary hover:text-primary transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                                >
+                                  <ListChecks size={15} aria-hidden="true" />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => openEdit(exam)}
+                                  aria-label={`Chỉnh sửa đề ${stripCreatedByAI(exam.title)}`}
+                                  title="Sửa thông tin"
+                                  className="w-9 h-9 rounded-xl border border-surface-border bg-surface-card flex items-center justify-center text-slate-600 hover:border-blue-500 hover:text-blue-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                                >
+                                  <Pencil size={15} aria-hidden="true" />
+                                </button>
+                              </>
+                            )}
+
+                            <button
+                              type="button"
+                              disabled={exportingId === exam.examId}
+                              onClick={() => void handleExportExam(exam.examId, exam.title)}
+                              aria-label={`Xuất Excel đề ${stripCreatedByAI(exam.title)}`}
+                              title="Xuất Excel đề thi"
+                              className="w-9 h-9 rounded-xl border border-surface-border bg-surface-card flex items-center justify-center text-slate-600 hover:border-primary hover:text-primary disabled:opacity-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                            >
+                              {exportingId === exam.examId ? (
+                                <Loader2 size={15} className="animate-spin text-primary" aria-hidden="true" />
+                              ) : (
+                                <Download size={15} aria-hidden="true" />
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={hasAttempts}
+                              onClick={() => setDeleteTarget(exam)}
+                              aria-label={`Xóa đề ${stripCreatedByAI(exam.title)}`}
+                              title={
+                                hasAttempts
+                                  ? `Không thể xóa đề đã có ${attempts} lượt thi. Hãy dùng Lưu trữ.`
+                                  : 'Xóa đề thi'
+                              }
+                              className="w-9 h-9 rounded-xl border border-surface-border bg-surface-card flex items-center justify-center text-slate-600 hover:border-red-400 hover:text-red-600 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
+                            >
+                              <Trash2 size={15} aria-hidden="true" />
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
-                {totalPages > 1 && (
-                  <div className="flex justify-center items-center gap-6 mt-6 pt-4 border-t border-surface-border">
-                    <button
-                      type="button"
-                      onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                      disabled={currentPage === 1}
-                      className="text-sm font-medium text-primary hover:text-primary-dark disabled:text-slate-300 transition-colors"
-                    >
-                      Trang trước
-                    </button>
-                    <span className="text-sm text-slate-600 font-medium">
-                      Hiển thị trang {currentPage} / {totalPages}
+                {totalPages > 0 && (
+                  <div className="flex flex-col sm:flex-row justify-between items-center gap-3 mt-6 pt-4 border-t border-surface-border">
+                    <span className="text-xs text-slate-500 font-medium">
+                      Tổng cộng {totalCount} đề thi
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                      disabled={currentPage === totalPages}
-                      className="text-sm font-medium text-primary hover:text-primary-dark disabled:text-slate-300 transition-colors"
-                    >
-                      Trang sau
-                    </button>
+                    {totalPages > 1 && (
+                      <div className="flex items-center gap-6">
+                        <button
+                          type="button"
+                          onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                          disabled={currentPage <= 1}
+                          className="text-sm font-medium text-primary hover:text-primary-dark disabled:text-slate-300 transition-colors"
+                        >
+                          Trang trước
+                        </button>
+                        <span className="text-sm text-slate-600 font-medium">
+                          Trang {currentPage} / {totalPages}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                          disabled={currentPage >= totalPages}
+                          className="text-sm font-medium text-primary hover:text-primary-dark disabled:text-slate-300 transition-colors"
+                        >
+                          Trang sau
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </>
@@ -561,35 +1342,45 @@ const AdminExams: React.FC = () => {
       >
         <form onSubmit={handleSave} noValidate className="flex flex-col gap-4">
           {formError && (
-            <div role="alert" className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-xs font-bold text-red-700">
+            <div
+              role="alert"
+              className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-xs font-bold text-red-700"
+            >
               <AlertCircle size={15} className="shrink-0" aria-hidden="true" />
               <span>{formError}</span>
             </div>
           )}
 
           <div>
-            <label htmlFor={titleInputId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-              Tên đề thi
+            <label
+              htmlFor={titleInputId}
+              className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5"
+            >
+              Tên đề thi <span className="text-red-500">*</span>
             </label>
             <input
               id={titleInputId}
               required
+              maxLength={255}
               className={inputCls}
               value={form.title}
-              onChange={e => setForm({ ...form, title: e.target.value })}
-              placeholder="Nhập tên đề thi..."
+              onChange={(e) => setForm({ ...form, title: e.target.value })}
+              placeholder="Nhập tên đề thi (duy nhất)..."
             />
           </div>
 
           <div>
-            <label htmlFor={descInputId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+            <label
+              htmlFor={descInputId}
+              className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5"
+            >
               Mô tả
             </label>
             <textarea
               id={descInputId}
               className={inputCls}
               value={form.description}
-              onChange={e => setForm({ ...form, description: e.target.value })}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
               placeholder="Mô tả..."
               rows={2}
             />
@@ -597,92 +1388,219 @@ const AdminExams: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor={categorySelectId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                Danh mục
-              </label>
-              <select
-                id={categorySelectId}
-                className={inputCls}
-                value={form.category}
-                onChange={e => setForm({ ...form, category: e.target.value })}
-              >
-                <option value="">Chọn danh mục...</option>
-                {categories.map(c => <option key={c} value={c}>{c}</option>)}
-              </select>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor={form.useCustomCategory ? customCategoryInputId : categorySelectId}
+                  className="block text-xs font-bold text-slate-700 uppercase tracking-wider"
+                >
+                  Danh mục <span className="text-red-500">*</span>
+                </label>
+                {allKnownCategories.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        useCustomCategory: !prev.useCustomCategory,
+                      }))
+                    }
+                    className="text-[11px] font-semibold text-primary hover:underline"
+                  >
+                    {form.useCustomCategory ? 'Chọn từ danh sách' : '+ Nhập mới'}
+                  </button>
+                )}
+              </div>
+
+              {form.useCustomCategory ? (
+                <input
+                  id={customCategoryInputId}
+                  maxLength={50}
+                  className={inputCls}
+                  value={form.customCategory}
+                  onChange={(e) => setForm({ ...form, customCategory: e.target.value })}
+                  placeholder="Nhập tên danh mục..."
+                />
+              ) : (
+                <select
+                  id={categorySelectId}
+                  className={inputCls}
+                  value={form.category}
+                  onChange={(e) => setForm({ ...form, category: e.target.value })}
+                >
+                  <option value="" disabled hidden>
+                    Chọn danh mục...
+                  </option>
+                  {allKnownCategories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
+
             <div>
-              <label htmlFor={levelSelectId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+              <label
+                htmlFor={levelSelectId}
+                className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5"
+              >
                 Cấp độ
               </label>
               <select
                 id={levelSelectId}
                 className={inputCls}
                 value={form.level}
-                onChange={e => setForm({ ...form, level: e.target.value })}
+                onChange={(e) => setForm({ ...form, level: e.target.value })}
               >
-                <option>Sơ cấp</option><option>Trung cấp</option><option>Cao cấp</option>
+                {LEVELS.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {lvl}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor={timeInputId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                Thời gian (phút)
+              <label
+                htmlFor={timeInputId}
+                className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5"
+              >
+                Thời gian (phút) <span className="text-red-500">*</span>
               </label>
               <input
                 id={timeInputId}
                 type="number"
-                min={1}
+                min={MIN_TIME_LIMIT}
+                max={MAX_TIME_LIMIT}
+                step={1}
                 className={inputCls}
                 value={form.timeLimit}
-                onChange={e => setForm({ ...form, timeLimit: Number(e.target.value) })}
+                onChange={(e) => setForm({ ...form, timeLimit: Number(e.target.value) })}
               />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Từ {MIN_TIME_LIMIT} đến {MAX_TIME_LIMIT} phút.
+              </p>
             </div>
+
             <div>
-              <label htmlFor={scoreInputId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+              <label
+                htmlFor={scoreInputId}
+                className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5"
+              >
                 Tổng điểm
               </label>
               <input
                 id={scoreInputId}
                 type="number"
-                min={1}
-                className={inputCls}
-                value={form.totalScore}
-                onChange={e => setForm({ ...form, totalScore: Number(e.target.value) })}
+                readOnly
+                disabled
+                className={`${inputCls} opacity-75 cursor-not-allowed`}
+                value={FIXED_TOTAL_SCORE}
               />
             </div>
           </div>
 
           <div>
-            <label htmlFor={statusSelectId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+            <label
+              htmlFor={statusSelectId}
+              className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5"
+            >
               Trạng thái
             </label>
-            <select
-              id={statusSelectId}
-              className={inputCls}
-              value={form.status}
-              onChange={e => setForm({ ...form, status: e.target.value })}
-            >
-              <option value="Draft">Bản nháp</option>
-              <option value="Published">Đã đăng</option>
-            </select>
+            {!editExam ? (
+              <div className="px-3.5 py-2.5 border border-amber-200 bg-amber-50 rounded-xl text-sm text-amber-900 font-semibold flex items-center justify-between">
+                <span>Bản nháp (Draft)</span>
+                <span className="text-[11px] font-medium text-amber-700">
+                  Cần duyệt để đăng công khai
+                </span>
+              </div>
+            ) : (
+              <>
+                <select
+                  id={statusSelectId}
+                  className={inputCls}
+                  value={form.status}
+                  onChange={(e) => setForm({ ...form, status: e.target.value })}
+                >
+                  {editExam.status === 'Published' && (
+                    <option value="Published">Đã đăng (Published)</option>
+                  )}
+                  <option value="Draft">Bản nháp (Draft)</option>
+                  <option value="Archived">Lưu trữ (Archived)</option>
+                </select>
+                {editExam.status !== 'Published' && (
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Để xuất bản công khai, hãy đảm bảo đề ở Bản nháp có đủ {MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT} câu và dùng nút{' '}
+                    <strong>Duyệt</strong> ngoài danh sách.
+                  </p>
+                )}
+              </>
+            )}
           </div>
 
           {!editExam && (
-            <div>
-              <label htmlFor={qCountInputId} className="block text-xs font-bold text-primary-dark uppercase tracking-wider mb-1.5">
-                Số lượng câu hỏi tự động
-              </label>
-              <input
-                id={qCountInputId}
-                type="number"
-                min={0}
-                className={`${inputCls} border-primary/30 bg-primary-light/30`}
-                value={form.questionCount}
-                onChange={e => setForm({ ...form, questionCount: Number(e.target.value) })}
-              />
-              <p className="text-xs text-slate-500 mt-1">Hệ thống sẽ tự động bốc ngẫu nhiên dựa trên Danh mục &amp; Cấp độ.</p>
+            <div className="p-3.5 rounded-xl border border-primary/25 bg-primary-light/25 space-y-3">
+              <div className="text-xs font-bold text-primary-dark uppercase tracking-wider">
+                Khởi tạo câu hỏi cho đề
+              </div>
+              <div className="flex flex-col gap-2 text-xs text-slate-700">
+                <label className="flex items-center gap-2 cursor-pointer font-medium">
+                  <input
+                    type="radio"
+                    name="questionMode"
+                    checked={form.questionMode === 'auto'}
+                    onChange={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        questionMode: 'auto',
+                        questionCount: Math.max(MIN_QUESTION_COUNT, prev.questionCount || MIN_QUESTION_COUNT),
+                      }))
+                    }
+                    className="accent-primary"
+                  />
+                  <span>
+                    Tự động bốc ngẫu nhiên từ Ngân hàng ({MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT} câu)
+                  </span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer font-medium">
+                  <input
+                    type="radio"
+                    name="questionMode"
+                    checked={form.questionMode === 'manual'}
+                    onChange={() =>
+                      setForm((prev) => ({ ...prev, questionMode: 'manual', questionCount: 0 }))
+                    }
+                    className="accent-primary"
+                  />
+                  <span>Tạo Bản nháp 0 câu (tự chọn thủ công từng câu sau)</span>
+                </label>
+              </div>
+
+              {form.questionMode === 'auto' && (
+                <div>
+                  <label
+                    htmlFor={qCountInputId}
+                    className="block text-xs font-bold text-primary-dark uppercase tracking-wider mb-1.5"
+                  >
+                    Số lượng câu hỏi tự động
+                  </label>
+                  <input
+                    id={qCountInputId}
+                    type="number"
+                    min={MIN_QUESTION_COUNT}
+                    max={MAX_QUESTION_COUNT}
+                    step={1}
+                    className={`${inputCls} border-primary/30 bg-surface-card`}
+                    value={form.questionCount}
+                    onChange={(e) => setForm({ ...form, questionCount: Number(e.target.value) })}
+                  />
+                  <p className="text-xs text-slate-600 mt-1">
+                    Hệ thống ưu tiên câu đúng Danh mục &amp; Cấp độ (từ {MIN_QUESTION_COUNT} đến {MAX_QUESTION_COUNT} câu).
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
@@ -701,7 +1619,7 @@ const AdminExams: React.FC = () => {
               className="w-full sm:w-auto px-5 py-2.5 bg-primary hover:bg-primary-dark text-white text-sm font-semibold rounded-xl disabled:opacity-60 inline-flex items-center justify-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {saving && <Loader2 size={15} className="animate-spin" aria-hidden="true" />}
-              <span>{saving ? 'Đang lưu...' : (editExam ? 'Cập nhật' : 'Tạo mới')}</span>
+              <span>{saving ? 'Đang lưu...' : editExam ? 'Cập nhật' : 'Tạo bản nháp'}</span>
             </button>
           </div>
         </form>
@@ -710,7 +1628,7 @@ const AdminExams: React.FC = () => {
       {/* Modal: Manage Questions */}
       <Modal
         isOpen={Boolean(managingExam)}
-        onClose={() => { setManagingExam(null); setQSearch(''); setBSearch(''); setManageError(''); }}
+        onClose={closeManage}
         title={managingExam ? `Quản lý câu hỏi: ${stripCreatedByAI(managingExam.title)}` : ''}
         subtitle="Gán, gỡ hoặc sắp xếp câu hỏi từ Ngân hàng câu hỏi của hệ thống."
         size="5xl"
@@ -719,98 +1637,326 @@ const AdminExams: React.FC = () => {
         {managingExam && (
           <div className="flex flex-col flex-1 min-h-0">
             {manageError && (
-              <div role="alert" className="m-4 flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-xs font-semibold text-red-700">
+              <div
+                role="alert"
+                className="m-4 mb-0 flex items-center gap-2 p-3 bg-red-50 border border-red-200 rounded-xl text-xs font-semibold text-red-700"
+              >
                 <AlertCircle size={15} className="shrink-0" aria-hidden="true" />
                 <span>{manageError}</span>
               </div>
             )}
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 flex-1 min-h-0">
+            {!loadingQuestions && examQuestions.length < MIN_QUESTION_COUNT && (
+              <div className="mx-4 mt-3 flex items-center gap-2 p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs font-semibold text-amber-800">
+                <AlertCircle size={15} className="shrink-0 text-amber-600" aria-hidden="true" />
+                <span>
+                  Đề thi hiện có {examQuestions.length}/{MIN_QUESTION_COUNT} câu. Cần tối thiểu{' '}
+                  {MIN_QUESTION_COUNT} câu hỏi mới có thể Duyệt &amp; Đăng.
+                </span>
+              </div>
+            )}
+
+            {!loadingQuestions && isPublishedMinQuestionLocked && (
+              <div className="mx-4 mt-3 flex items-center gap-2 p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-xs font-semibold text-blue-800">
+                <AlertCircle size={15} className="shrink-0 text-blue-600" aria-hidden="true" />
+                <span>
+                  Đề thi đã đăng phải có tối thiểu {MIN_QUESTION_COUNT} câu hỏi (không thể gỡ thêm khi đang ở trạng thái Đã đăng).
+                </span>
+              </div>
+            )}
+
+            {!loadingQuestions && examQuestions.length > MAX_QUESTION_COUNT && (
+              <div className="mx-4 mt-3 flex items-center gap-2 p-2.5 bg-red-50 border border-red-200 rounded-xl text-xs font-semibold text-red-700">
+                <AlertCircle size={15} className="shrink-0 text-red-600" aria-hidden="true" />
+                <span>
+                  Đề thi đang vượt giới hạn tối đa ({examQuestions.length}/{MAX_QUESTION_COUNT} câu). Vui lòng gỡ bớt câu hỏi.
+                </span>
+              </div>
+            )}
+
+            {!loadingQuestions && examQuestions.length === MAX_QUESTION_COUNT && (
+              <div className="mx-4 mt-3 flex items-center gap-2 p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-xs font-semibold text-blue-800">
+                <AlertCircle size={15} className="shrink-0 text-blue-600" aria-hidden="true" />
+                <span>
+                  Đề thi đã đạt tối đa {MAX_QUESTION_COUNT}/{MAX_QUESTION_COUNT} câu hỏi.
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 flex-1 min-h-0 mt-3 border-t border-surface-border">
               {/* Left — Câu hỏi trong đề */}
               <div className="border-b lg:border-b-0 lg:border-r border-surface-border flex flex-col min-h-[280px] lg:min-h-0">
                 <div className="px-4 py-3 bg-primary-light/50 border-b border-primary/15 shrink-0">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-sm font-bold text-primary-dark">Câu hỏi trong đề</span>
-                    <span className="text-xs font-bold px-2.5 py-0.5 bg-primary-light text-primary-dark rounded-full">
-                      {examQuestions.length} câu
+                    <span
+                      className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
+                        examQuestions.length >= MIN_QUESTION_COUNT &&
+                        examQuestions.length <= MAX_QUESTION_COUNT
+                          ? 'bg-primary-light text-primary-dark'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {examQuestions.length}/{MAX_QUESTION_COUNT} câu
                     </span>
                   </div>
                   <div className="relative">
-                    <label htmlFor={qSearchInputId} className="sr-only">Tìm câu hỏi trong đề</label>
-                    <Search aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" size={14} />
+                    <label htmlFor={qSearchInputId} className="sr-only">
+                      Tìm câu hỏi trong đề
+                    </label>
+                    <Search
+                      aria-hidden="true"
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
+                      size={14}
+                    />
                     <input
                       id={qSearchInputId}
                       type="text"
                       placeholder="Tìm trong đề..."
                       className="w-full pl-8 pr-3 py-2 bg-surface-card border border-surface-border rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
                       value={qSearch}
-                      onChange={e => setQSearch(e.target.value)}
+                      onChange={(e) => setQSearch(e.target.value)}
                     />
                   </div>
                 </div>
 
-                <div className="overflow-y-auto p-4 flex flex-col gap-3 flex-1 max-h-[45vh] lg:max-h-[60vh]">
+                <div className="overflow-y-auto p-4 flex flex-col gap-3 flex-1 max-h-[45vh] lg:max-h-[58vh]">
                   {loadingQuestions ? (
                     <div className="flex items-center justify-center py-10 gap-2 text-slate-600 text-sm">
                       <Loader2 size={18} className="animate-spin text-primary" aria-hidden="true" />
                       <span>Đang tải...</span>
                     </div>
                   ) : filteredExamQuestions.length === 0 ? (
-                    <div className="text-center py-10 text-slate-500 text-sm italic">Không tìm thấy câu hỏi nào.</div>
-                  ) : filteredExamQuestions.map((q) => {
-                    const realIdx = examQuestions.findIndex(item => item.questionId === q.questionId);
-                    return (
-                      <div
-                        key={q.questionId}
-                        draggable={!qSearch.trim()}
-                        onDragStart={(e) => handleDragStart('exam', q.questionId, e)}
-                        onDragOver={(e) => handleDragOverItem(realIdx, e)}
-                        onDrop={(e) => handleDropOnItem(realIdx, e)}
-                        className={`border rounded-xl bg-surface-card shadow-sm flex flex-col gap-2.5 p-3.5 transition-all ${
-                          dragOverIndex === realIdx
-                            ? 'ring-2 ring-dashed ring-primary/50 border-primary/40'
-                            : 'border-surface-border hover:border-slate-300'
-                        }`}
-                      >
-                        <div className="flex items-start gap-2.5">
-                          <span className="w-6 h-6 rounded-lg bg-primary-light text-primary-dark text-[11px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5">
-                            {realIdx + 1}
-                          </span>
-                          <p className="flex-1 text-sm font-semibold text-slate-900 leading-snug break-words">{q.content}</p>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              disabled={reordering || realIdx <= 0}
-                              onClick={() => void handleMoveQuestion(realIdx, 'up')}
-                              aria-label={`Di chuyển câu ${realIdx + 1} lên trên`}
-                              title="Di chuyển lên"
-                              className="w-7 h-7 rounded-lg border border-surface-border flex items-center justify-center text-slate-600 hover:text-primary hover:border-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                            >
-                              <ArrowUp size={13} aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={reordering || realIdx >= examQuestions.length - 1}
-                              onClick={() => void handleMoveQuestion(realIdx, 'down')}
-                              aria-label={`Di chuyển câu ${realIdx + 1} xuống dưới`}
-                              title="Di chuyển xuống"
-                              className="w-7 h-7 rounded-lg border border-surface-border flex items-center justify-center text-slate-600 hover:text-primary hover:border-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                            >
-                              <ArrowDown size={13} aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveQuestion(q.questionId)}
-                              aria-label={`Gỡ câu ${realIdx + 1} khỏi đề`}
-                              title="Gỡ khỏi đề"
-                              className="w-7 h-7 rounded-lg flex items-center justify-center text-red-600 hover:bg-red-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
-                            >
-                              <Trash2 size={14} aria-hidden="true" />
-                            </button>
+                    <div className="text-center py-10 text-slate-500 text-sm italic">
+                      Chưa có câu hỏi phù hợp trong đề.
+                    </div>
+                  ) : (
+                    filteredExamQuestions.map((q) => {
+                      const realIdx = examQuestions.findIndex(
+                        (item) => item.questionId === q.questionId
+                      );
+                      const isSearching = Boolean(qSearch.trim());
+                      const disableRemove =
+                        busyQuestionId === q.questionId || isPublishedMinQuestionLocked;
+
+                      return (
+                        <div
+                          key={q.questionId}
+                          draggable={!isSearching}
+                          onDragStart={(e) => handleDragStart('exam', q.questionId, e)}
+                          onDragEnd={() => setDragOverIndex(null)}
+                          onDragOver={(e) => handleDragOverItem(realIdx, e)}
+                          onDrop={(e) => void handleDropOnItem(realIdx, e)}
+                          className={`border rounded-xl bg-surface-card shadow-sm flex flex-col gap-2.5 p-3.5 transition-all ${
+                            dragOverIndex === realIdx
+                              ? 'ring-2 ring-dashed ring-primary/50 border-primary/40'
+                              : 'border-surface-border hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <span className="w-6 h-6 rounded-lg bg-primary-light text-primary-dark text-[11px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5">
+                              {realIdx + 1}
+                            </span>
+                            <p className="flex-1 text-sm font-semibold text-slate-900 leading-snug break-words">
+                              {q.content}
+                            </p>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                disabled={isSearching || reordering || realIdx <= 0}
+                                onClick={() => void handleMoveQuestion(realIdx, 'up')}
+                                aria-label={`Di chuyển câu ${realIdx + 1} lên trên`}
+                                title={
+                                  isSearching
+                                    ? 'Xóa từ khóa tìm kiếm để sắp xếp thứ tự'
+                                    : 'Di chuyển lên'
+                                }
+                                className="w-7 h-7 rounded-lg border border-surface-border flex items-center justify-center text-slate-600 hover:text-primary hover:border-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                              >
+                                <ArrowUp size={13} aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={
+                                  isSearching || reordering || realIdx >= examQuestions.length - 1
+                                }
+                                onClick={() => void handleMoveQuestion(realIdx, 'down')}
+                                aria-label={`Di chuyển câu ${realIdx + 1} xuống dưới`}
+                                title={
+                                  isSearching
+                                    ? 'Xóa từ khóa tìm kiếm để sắp xếp thứ tự'
+                                    : 'Di chuyển xuống'
+                                }
+                                className="w-7 h-7 rounded-lg border border-surface-border flex items-center justify-center text-slate-600 hover:text-primary hover:border-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                              >
+                                <ArrowDown size={13} aria-hidden="true" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={disableRemove}
+                                onClick={() => void handleRemoveQuestion(q.questionId)}
+                                aria-label={`Gỡ câu ${realIdx + 1} khỏi đề`}
+                                title={
+                                  isPublishedMinQuestionLocked
+                                    ? `Đề đã đăng phải có tối thiểu ${MIN_QUESTION_COUNT} câu`
+                                    : 'Gỡ khỏi đề'
+                                }
+                                className="w-7 h-7 rounded-lg flex items-center justify-center text-red-600 hover:bg-red-50 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
+                              >
+                                <Trash2 size={14} aria-hidden="true" />
+                              </button>
+                            </div>
+                          </div>
+                          {(q.optionA || q.optionB) && (
+                            <div className="flex flex-col gap-1 ml-1">
+                              {q.imageUrl && <QuestionImg url={q.imageUrl} />}
+                              <OptionRow letter="A" text={q.optionA} isCorrect={q.correctOption === 'A'} />
+                              <OptionRow letter="B" text={q.optionB} isCorrect={q.correctOption === 'B'} />
+                              <OptionRow letter="C" text={q.optionC} isCorrect={q.correctOption === 'C'} />
+                              <OptionRow letter="D" text={q.optionD} isCorrect={q.correctOption === 'D'} />
+                            </div>
+                          )}
+                          <div className="flex items-center gap-1.5 ml-1 flex-wrap">
+                            {q.category && (
+                              <span className="text-[10px] font-bold text-slate-600 px-2 py-0.5 bg-slate-100 rounded-full">
+                                {q.category}
+                              </span>
+                            )}
+                            {q.level && (
+                              <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider px-2 py-0.5 bg-blue-50 rounded-full">
+                                {q.level}
+                              </span>
+                            )}
+                            {q.correctOption && (
+                              <span className="text-[10px] font-bold text-emerald-800 px-2 py-0.5 bg-emerald-50 rounded-full inline-flex items-center gap-1">
+                                <Check size={10} aria-hidden="true" />
+                                Đáp án: {q.correctOption}
+                              </span>
+                            )}
                           </div>
                         </div>
+                      );
+                    })
+                  )}
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setDragOverIndex(examQuestions.length);
+                    }}
+                    onDrop={(e) => void handleDropOnListEnd(e)}
+                    className={`h-10 rounded-xl border-2 border-dashed transition-colors shrink-0 flex items-center justify-center text-[11px] text-slate-400 ${
+                      dragOverIndex === examQuestions.length
+                        ? 'border-primary/50 bg-primary-light/20 text-primary-dark'
+                        : 'border-transparent hover:border-primary/30'
+                    }`}
+                  >
+                    Thả câu hỏi vào cuối danh sách
+                  </div>
+                </div>
+              </div>
+
+              {/* Right — Ngân hàng câu hỏi */}
+              <div className="flex flex-col min-h-[280px] lg:min-h-0 bg-surface-bg/50">
+                <div className="px-4 py-3 bg-blue-50/70 border-b border-blue-100 shrink-0 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-blue-800 truncate">
+                      Ngân hàng ({bankShowAllCategories ? 'Tất cả danh mục' : managingExam.category})
+                    </span>
+                    <span className="text-xs font-bold px-2.5 py-0.5 bg-blue-100 text-blue-800 rounded-full shrink-0">
+                      {filteredAvailableQuestions.length} câu
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="relative flex-1">
+                      <label htmlFor={bSearchInputId} className="sr-only">
+                        Tìm câu hỏi trong ngân hàng
+                      </label>
+                      <Search
+                        aria-hidden="true"
+                        className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
+                        size={14}
+                      />
+                      <input
+                        id={bSearchInputId}
+                        type="text"
+                        placeholder="Tìm theo nội dung hoặc đáp án..."
+                        className="w-full pl-8 pr-3 py-2 bg-surface-card border border-surface-border rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
+                        value={bSearch}
+                        onChange={(e) => setBSearch(e.target.value)}
+                      />
+                    </div>
+                    <select
+                      aria-label="Lọc cấp độ ngân hàng"
+                      value={bankLevelFilter}
+                      onChange={(e) => handleBankFilterChange(e.target.value, bankShowAllCategories)}
+                      className="px-2.5 py-2 bg-surface-card border border-surface-border rounded-xl text-xs text-slate-800 focus:outline-none focus:border-blue-500"
+                    >
+                      <option value="All">Mọi cấp độ</option>
+                      {LEVELS.map((lvl) => (
+                        <option key={lvl} value={lvl}>
+                          {lvl}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 text-xs text-blue-900 font-medium cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={bankShowAllCategories}
+                      onChange={(e) => handleBankFilterChange(bankLevelFilter, e.target.checked)}
+                      className="accent-blue-600 rounded"
+                    />
+                    <span>Hiển thị câu hỏi từ tất cả danh mục</span>
+                  </label>
+                </div>
+
+                <div className="overflow-y-auto p-4 flex flex-col gap-3 flex-1 max-h-[45vh] lg:max-h-[58vh]">
+                  {loadingQuestions ? (
+                    <div className="flex items-center justify-center py-10 gap-2 text-slate-600 text-sm">
+                      <Loader2 size={18} className="animate-spin text-blue-600" aria-hidden="true" />
+                      <span>Đang tải...</span>
+                    </div>
+                  ) : filteredAvailableQuestions.length === 0 ? (
+                    <div className="text-center py-10 text-slate-500 text-sm italic">
+                      Không tìm thấy câu hỏi phù hợp.
+                    </div>
+                  ) : (
+                    filteredAvailableQuestions.map((q) => (
+                      <div
+                        key={q.questionId}
+                        draggable={busyQuestionId === null && !isAtMaxQuestions}
+                        onDragStart={(e) => handleDragStart('bank', q.questionId, e)}
+                        onDragEnd={() => setDragOverIndex(null)}
+                        className="border border-surface-border rounded-xl bg-surface-card shadow-sm flex flex-col gap-2.5 p-3.5 hover:border-blue-300 transition-all"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <p className="flex-1 text-sm font-semibold text-slate-900 leading-snug break-words">
+                            {q.content}
+                          </p>
+                          <button
+                            type="button"
+                            disabled={busyQuestionId === q.questionId || isAtMaxQuestions}
+                            onClick={() => void handleAddQuestion(q.questionId)}
+                            aria-label={`Thêm câu hỏi ${q.questionId} vào đề`}
+                            title={
+                              isAtMaxQuestions
+                                ? `Đề thi đã đạt tối đa ${MAX_QUESTION_COUNT} câu hỏi`
+                                : 'Thêm vào đề'
+                            }
+                            className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 text-blue-700 rounded-lg text-xs font-bold hover:bg-blue-600 hover:text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                          >
+                            {busyQuestionId === q.questionId ? (
+                              <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                            ) : (
+                              <Plus size={13} aria-hidden="true" />
+                            )}
+                            Thêm
+                          </button>
+                        </div>
                         {(q.optionA || q.optionB) && (
-                          <div className="flex flex-col gap-1 ml-1">
+                          <div className="flex flex-col gap-1">
                             {q.imageUrl && <QuestionImg url={q.imageUrl} />}
                             <OptionRow letter="A" text={q.optionA} isCorrect={q.correctOption === 'A'} />
                             <OptionRow letter="B" text={q.optionB} isCorrect={q.correctOption === 'B'} />
@@ -818,83 +1964,27 @@ const AdminExams: React.FC = () => {
                             <OptionRow letter="D" text={q.optionD} isCorrect={q.correctOption === 'D'} />
                           </div>
                         )}
-                        <div className="flex items-center gap-1.5 ml-1 flex-wrap">
-                          {q.level && <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider px-2 py-0.5 bg-blue-50 rounded-full">{q.level}</span>}
-                          {q.correctOption && <span className="text-[10px] font-bold text-emerald-800 px-2 py-0.5 bg-emerald-50 rounded-full inline-flex items-center gap-1"><Check size={10} aria-hidden="true" />Đáp án: {q.correctOption}</span>}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {q.category && (
+                            <span className="text-[10px] font-bold text-slate-600 px-2 py-0.5 bg-slate-100 rounded-full">
+                              {q.category}
+                            </span>
+                          )}
+                          {q.level && (
+                            <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider px-2 py-0.5 bg-blue-50 rounded-full">
+                              {q.level}
+                            </span>
+                          )}
+                          {q.correctOption && (
+                            <span className="text-[10px] font-bold text-emerald-800 px-2 py-0.5 bg-emerald-50 rounded-full inline-flex items-center gap-1">
+                              <Check size={10} aria-hidden="true" />
+                              Đáp án: {q.correctOption}
+                            </span>
+                          )}
                         </div>
                       </div>
-                    );
-                  })}
-                  <div
-                    onDragOver={(e) => { e.preventDefault(); setDragOverIndex(examQuestions.length); }}
-                    onDrop={handleDropOnListEnd}
-                    className="h-10 rounded-xl border-2 border-dashed border-transparent hover:border-primary/30 transition-colors shrink-0"
-                  />
-                </div>
-              </div>
-
-              {/* Right — Ngân hàng câu hỏi */}
-              <div className="flex flex-col min-h-[280px] lg:min-h-0 bg-surface-bg/50">
-                <div className="px-4 py-3 bg-blue-50/70 border-b border-blue-100 shrink-0">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-bold text-blue-800">Ngân hàng ({managingExam.category})</span>
-                    <span className="text-xs font-bold px-2.5 py-0.5 bg-blue-100 text-blue-800 rounded-full">{availableQuestions.length} câu</span>
-                  </div>
-                  <div className="relative">
-                    <label htmlFor={bSearchInputId} className="sr-only">Tìm câu hỏi trong ngân hàng</label>
-                    <Search aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" size={14} />
-                    <input
-                      id={bSearchInputId}
-                      type="text"
-                      placeholder="Tìm trong ngân hàng..."
-                      className="w-full pl-8 pr-3 py-2 bg-surface-card border border-surface-border rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
-                      value={bSearch}
-                      onChange={e => setBSearch(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="overflow-y-auto p-4 flex flex-col gap-3 flex-1 max-h-[45vh] lg:max-h-[60vh]">
-                  {loadingQuestions ? (
-                    <div className="flex items-center justify-center py-10 gap-2 text-slate-600 text-sm">
-                      <Loader2 size={18} className="animate-spin text-blue-600" aria-hidden="true" />
-                      <span>Đang tải...</span>
-                    </div>
-                  ) : filteredAvailableQuestions.length === 0 ? (
-                    <div className="text-center py-10 text-slate-500 text-sm italic">Không tìm thấy câu hỏi phù hợp.</div>
-                  ) : filteredAvailableQuestions.map(q => (
-                    <div
-                      key={q.questionId}
-                      draggable
-                      onDragStart={(e) => handleDragStart('bank', q.questionId, e)}
-                      className="border border-surface-border rounded-xl bg-surface-card shadow-sm flex flex-col gap-2.5 p-3.5 hover:border-blue-300 transition-all"
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <p className="flex-1 text-sm font-semibold text-slate-900 leading-snug break-words">{q.content}</p>
-                        <button
-                          type="button"
-                          onClick={() => handleAddQuestion(q.questionId)}
-                          aria-label={`Thêm câu hỏi ${q.questionId} vào đề`}
-                          className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 text-blue-700 rounded-lg text-xs font-bold hover:bg-blue-600 hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
-                        >
-                          <Plus size={13} aria-hidden="true" /> Thêm
-                        </button>
-                      </div>
-                      {(q.optionA || q.optionB) && (
-                        <div className="flex flex-col gap-1">
-                          {q.imageUrl && <QuestionImg url={q.imageUrl} />}
-                          <OptionRow letter="A" text={q.optionA} isCorrect={q.correctOption === 'A'} />
-                          <OptionRow letter="B" text={q.optionB} isCorrect={q.correctOption === 'B'} />
-                          <OptionRow letter="C" text={q.optionC} isCorrect={q.correctOption === 'C'} />
-                          <OptionRow letter="D" text={q.optionD} isCorrect={q.correctOption === 'D'} />
-                        </div>
-                      )}
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {q.level && <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider px-2 py-0.5 bg-blue-50 rounded-full">{q.level}</span>}
-                        {q.correctOption && <span className="text-[10px] font-bold text-emerald-800 px-2 py-0.5 bg-emerald-50 rounded-full inline-flex items-center gap-1"><Check size={10} aria-hidden="true" />Đáp án: {q.correctOption}</span>}
-                      </div>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </div>
             </div>
@@ -902,13 +1992,132 @@ const AdminExams: React.FC = () => {
         )}
       </Modal>
 
+      {/* Confirm Dialog: Duyệt & Đăng đề thi */}
+      <ConfirmDialog
+        isOpen={Boolean(approveTarget)}
+        onClose={() => !approving && setApproveTarget(null)}
+        onConfirm={() => {
+          if (!canApproveTarget) {
+            if (approveTarget) {
+              const target = approveTarget;
+              setApproveTarget(null);
+              if (!approveTargetHasValidQuestions) {
+                openManage(target);
+              } else {
+                openEdit(target);
+              }
+            }
+            return;
+          }
+          return confirmApprove();
+        }}
+        title={canApproveTarget ? 'Duyệt và đăng đề thi?' : 'Đề thi chưa đủ điều kiện duyệt'}
+        description={
+          approveTarget ? (
+            <div className="space-y-1.5">
+              <p>
+                Đề thi: <strong>{stripCreatedByAI(approveTarget.title)}</strong>
+              </p>
+              <ul className="text-xs space-y-1 list-disc pl-4">
+                <li
+                  className={
+                    approveTargetHasValidQuestions
+                      ? 'text-emerald-700'
+                      : 'text-red-600 font-semibold'
+                  }
+                >
+                  Số câu hỏi: {approveTarget.questionCount ?? 0} câu (quy định {MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT} câu)
+                </li>
+                <li
+                  className={
+                    approveTargetHasValidTime
+                      ? 'text-emerald-700'
+                      : 'text-red-600 font-semibold'
+                  }
+                >
+                  Thời gian: {approveTarget.timeLimit} phút (quy định {MIN_TIME_LIMIT}–{MAX_TIME_LIMIT} phút)
+                </li>
+                <li className="text-emerald-700">Tổng điểm: {FIXED_TOTAL_SCORE} điểm</li>
+              </ul>
+              {!canApproveTarget && (
+                <p className="text-xs text-amber-700 font-medium pt-1">
+                  {!approveTargetHasValidQuestions
+                    ? (approveTarget.questionCount ?? 0) > MAX_QUESTION_COUNT
+                      ? `Đề thi vượt quá giới hạn tối đa ${MAX_QUESTION_COUNT} câu hỏi. Vui lòng gỡ bớt trước khi duyệt đăng.`
+                      : `Hãy bổ sung đủ tối thiểu ${MIN_QUESTION_COUNT} câu hỏi trước khi duyệt đăng.`
+                    : `Thời gian làm bài phải từ ${MIN_TIME_LIMIT} đến ${MAX_TIME_LIMIT} phút trước khi duyệt đăng.`}
+                </p>
+              )}
+            </div>
+          ) : null
+        }
+        confirmLabel={
+          canApproveTarget
+            ? 'Duyệt & Đăng'
+            : !approveTargetHasValidQuestions
+              ? 'Mở Quản lý câu hỏi'
+              : 'Mở Sửa thông tin'
+        }
+        cancelLabel="Đóng"
+        variant={canApproveTarget ? 'primary' : 'warning'}
+        loading={approving}
+      />
+
+      {/* Confirm Dialog: Chuyển vào Kho lưu trữ */}
+      <ConfirmDialog
+        isOpen={Boolean(archiveTarget)}
+        onClose={() => !archiving && setArchiveTarget(null)}
+        onConfirm={confirmArchive}
+        title="Chuyển đề thi vào Kho lưu trữ?"
+        description={
+          archiveTarget ? (
+            <p>
+              Đề <strong>{stripCreatedByAI(archiveTarget.title)}</strong> sẽ được chuyển sang trạng thái{' '}
+              <strong>Lưu trữ</strong>, ẩn khỏi danh sách đề thi mới nhưng vẫn giữ nguyên toàn bộ kết quả và lịch sử thi của học viên.
+            </p>
+          ) : null
+        }
+        confirmLabel="Lưu trữ"
+        cancelLabel="Hủy"
+        variant="warning"
+        loading={archiving}
+      />
+
+      {/* Confirm Dialog: Khôi phục về Bản nháp */}
+      <ConfirmDialog
+        isOpen={Boolean(restoreTarget)}
+        onClose={() => !restoring && setRestoreTarget(null)}
+        onConfirm={confirmRestore}
+        title="Khôi phục đề thi về Bản nháp?"
+        description={
+          restoreTarget ? (
+            <p>
+              Đề <strong>{stripCreatedByAI(restoreTarget.title)}</strong> sẽ được chuyển từ{' '}
+              <strong>Lưu trữ</strong> về <strong>Bản nháp</strong> để tiếp tục chỉnh sửa hoặc duyệt đăng lại. Lịch sử thi cũ vẫn được giữ nguyên.
+            </p>
+          ) : null
+        }
+        confirmLabel="Khôi phục về Nháp"
+        cancelLabel="Hủy"
+        variant="primary"
+        loading={restoring}
+      />
+
       {/* Confirm Dialog: Xóa đề thi */}
       <ConfirmDialog
-        isOpen={deleteExamId !== null}
-        onClose={() => !deleting && setDeleteExamId(null)}
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
         onConfirm={confirmDelete}
         title="Xóa đề thi này?"
-        description="Toàn bộ kết quả làm bài và liên kết câu hỏi thuộc đề thi này sẽ bị xóa vĩnh viễn."
+        description={
+          deleteTarget ? (
+            <div className="space-y-1.5">
+              <p>
+                Đề <strong>{stripCreatedByAI(deleteTarget.title)}</strong> (chưa có lượt thi nào) và các liên kết câu hỏi sẽ bị xóa vĩnh viễn.
+              </p>
+            </div>
+          ) : null
+        }
         confirmLabel="Xóa đề thi"
         cancelLabel="Hủy"
         variant="danger"
