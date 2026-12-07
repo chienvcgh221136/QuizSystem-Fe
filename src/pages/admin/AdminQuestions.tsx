@@ -1,9 +1,10 @@
-import React, { useEffect, useId, useState, useRef } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import AdminLayout from '../../layouts/AdminLayout';
-import { questionsApi, examsApi } from '../../api/services';
-import { PlusCircle, Search, Edit2, Trash2, Filter, Database, X, Check, Upload, FileText, Image, Loader2, AlertCircle, ChevronDown, ChevronUp, Eye, Download } from 'lucide-react';
+import { questionsApi } from '../../api/services';
+import { PlusCircle, Search, Edit2, Trash2, Filter, Database, X, Check, Upload, FileSpreadsheet, Image, Loader2, AlertCircle, Download } from 'lucide-react';
 import { getImageUrl } from '../../utils/imageUrl';
 import { Modal, ConfirmDialog, Toast } from '../../components/ui';
+import ExcelQuestionImportModal from '../../components/admin/ExcelQuestionImportModal';
 
 interface Question {
   questionId: number;
@@ -19,19 +20,40 @@ interface Question {
   imageUrl?: string;
 }
 
-interface ParsedQuestion {
-  text: string;
-  options: string[];
-  answer: string;
-  imageUrl?: string;
-}
+const getApiErrorMessage = (err: unknown, fallback: string): string => {
+  const axiosErr = err as { response?: { data?: { message?: string } } };
+  const msg = axiosErr?.response?.data?.message;
+  return typeof msg === 'string' && msg.trim() ? msg : fallback;
+};
 
-interface ParseResult {
-  message: string;
-  totalQuestions: number;
-  totalImages: number;
-  questions: ParsedQuestion[];
-}
+const QuestionImagePreview: React.FC<{
+  url?: string | null;
+  alt: string;
+  className?: string;
+}> = ({ url, alt, className = 'max-h-48 rounded-xl border border-surface-border object-contain bg-surface-bg' }) => {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const src = getImageUrl(url);
+  if (!src) return null;
+
+  if (failedSrc === src) {
+    return (
+      <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs font-medium">
+        <AlertCircle size={14} className="shrink-0 text-amber-600" aria-hidden="true" />
+        <span>Không tải được ảnh xem trước</span>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      key={src}
+      src={src}
+      alt={alt}
+      className={className}
+      onError={() => setFailedSrc(src)}
+    />
+  );
+};
 
 const AdminQuestions: React.FC = () => {
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -43,22 +65,21 @@ const AdminQuestions: React.FC = () => {
     content: '', category: '', level: 'Sơ cấp',
     options: ['', '', '', ''], correctOption: 0, explanation: '', imageUrl: ''
   });
+  const [useCustomCategory, setUseCustomCategory] = useState(false);
+  const [customCategory, setCustomCategory] = useState('');
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
   const [imageUploadError, setImageUploadError] = useState('');
   const [loadError, setLoadError] = useState('');
   const [toast, setToast] = useState<{ message: string; variant: 'success' | 'error' | 'warning' | 'info' } | null>(null);
-  const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Question | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [categories, setCategories] = useState<string[]>([]);
   const [selectedCat, setSelectedCat] = useState('All');
   const [selectedLevel, setSelectedLevel] = useState('All');
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 20;
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [search, selectedCat, selectedLevel]);
 
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportAll, setExportAll] = useState(true);
@@ -71,21 +92,9 @@ const AdminQuestions: React.FC = () => {
   const categorySelectId = useId();
   const levelSelectId = useId();
   const explanationInputId = useId();
-  const importCatId = useId();
-  const importLevelId = useId();
 
-  // Import vision states
-  const [showImportModal, setShowImportModal] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<ParseResult | null>(null);
-  const [importError, setImportError] = useState('');
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [importCategory, setImportCategory] = useState('');
-  const [importLevel, setImportLevel] = useState('Sơ cấp');
-  const [savingImport, setSavingImport] = useState(false);
-  const [expandedQuestions, setExpandedQuestions] = useState<Set<number>>(new Set());
-  const [checkedQuestions, setCheckedQuestions] = useState<Set<number>>(new Set());
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  // Excel import modal state
+  const [showExcelImportModal, setShowExcelImportModal] = useState(false);
 
   const showToastMessage = (message: string, variant: 'success' | 'error' | 'warning' | 'info' = 'info') => {
     setToast({ message, variant });
@@ -120,16 +129,50 @@ const AdminQuestions: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError('');
+
+    const trimmedContent = form.content.trim();
+    const trimmedCategory = (useCustomCategory ? customCategory : form.category).trim();
+    const trimmedOptions = form.options.map(o => o.trim());
+
+    if (!trimmedContent) {
+      setFormError('Vui lòng nhập nội dung câu hỏi.');
+      return;
+    }
+    if (!trimmedCategory) {
+      setFormError('Vui lòng chọn hoặc nhập danh mục.');
+      return;
+    }
+    if (trimmedCategory.length > 50) {
+      setFormError('Tên danh mục tối đa 50 ký tự.');
+      return;
+    }
+    if (!trimmedOptions[0] || !trimmedOptions[1]) {
+      setFormError('Đáp án A và Đáp án B là bắt buộc.');
+      return;
+    }
+    if (!trimmedOptions[form.correctOption]) {
+      const letter = String.fromCharCode(65 + form.correctOption);
+      setFormError(`Đáp án đúng đang chọn là ${letter} nhưng nội dung đáp án ${letter} đang trống.`);
+      return;
+    }
+
     setSaving(true);
     try {
-      const { options, ...rest } = form;
       const payload = {
-        ...rest,
-        optionA: options[0], optionB: options[1],
-        optionC: options[2], optionD: options[3],
-        isActive: true, scorePerQuestion: 1.0,
+        content: trimmedContent,
+        category: trimmedCategory,
+        level: form.level,
+        optionA: trimmedOptions[0],
+        optionB: trimmedOptions[1],
+        optionC: trimmedOptions[2] || null,
+        optionD: trimmedOptions[3] || null,
+        explanation: form.explanation,
+        isActive: true,
+        scorePerQuestion: 1.0,
         correctOption: String.fromCharCode(65 + form.correctOption),
-        imageUrl: form.imageUrl || null
+        // Khi sửa, gửi "" nếu người dùng đã xóa ảnh để backend biết cần xóa ImageUrl cũ (null = giữ nguyên)
+        imageUrl: editingQ ? form.imageUrl : (form.imageUrl || null)
       };
       if (editingQ) {
         await questionsApi.update(editingQ.questionId, { ...payload, questionId: editingQ.questionId });
@@ -141,23 +184,26 @@ const AdminQuestions: React.FC = () => {
       const r = await questionsApi.getCategories();
       setCategories(r.data);
       showToastMessage(editingQ ? 'Cập nhật câu hỏi thành công.' : 'Thêm câu hỏi mới thành công.', 'success');
-    } catch (e) {
-      console.error(e);
-      showToastMessage('Có lỗi xảy ra khi lưu câu hỏi.', 'error');
+    } catch (err) {
+      console.error(err);
+      const msg = getApiErrorMessage(err, 'Có lỗi xảy ra khi lưu câu hỏi.');
+      setFormError(msg);
+      showToastMessage(msg, 'error');
     } finally { setSaving(false); }
   };
 
   const confirmDelete = async () => {
-    if (deleteTargetId === null) return;
+    if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await questionsApi.delete(deleteTargetId);
-      setDeleteTargetId(null);
+      await questionsApi.delete(deleteTarget.questionId);
+      setDeleteTarget(null);
       await fetchQuestions();
       showToastMessage('Đã xóa câu hỏi khỏi ngân hàng.', 'success');
-    } catch (e) {
-      console.error(e);
-      showToastMessage('Không thể xóa câu hỏi. Vui lòng thử lại.', 'error');
+    } catch (err) {
+      console.error(err);
+      setDeleteTarget(null);
+      showToastMessage(getApiErrorMessage(err, 'Không thể xóa câu hỏi. Vui lòng thử lại.'), 'error');
     } finally {
       setDeleting(false);
     }
@@ -167,6 +213,17 @@ const AdminQuestions: React.FC = () => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+
+    const allowedExts = ['.jpg', '.jpeg', '.png', '.gif', '.webp'];
+    const lowerName = file.name.toLowerCase();
+    if (!allowedExts.some(ext => lowerName.endsWith(ext))) {
+      setImageUploadError('Chỉ hỗ trợ ảnh định dạng JPG, PNG, GIF, WEBP.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setImageUploadError('Ảnh tối đa 5MB.');
+      return;
+    }
 
     setUploadingImage(true);
     setImageUploadError('');
@@ -192,11 +249,19 @@ const AdminQuestions: React.FC = () => {
 
   const openEdit = (q: Question) => {
     setImageUploadError('');
+    setFormError('');
     setEditingQ(q);
+    const normalizedCorrect = (q.correctOption || 'A').trim().toUpperCase();
+    const correctIdx = Math.max(0, Math.min(3, normalizedCorrect.charCodeAt(0) - 65));
+    const hasCategoryInList = Boolean(q.category && categories.includes(q.category));
+    setUseCustomCategory(!hasCategoryInList && Boolean(q.category));
+    setCustomCategory(!hasCategoryInList ? (q.category || '') : '');
     setForm({
-      content: q.content, category: q.category, level: q.level,
+      content: q.content,
+      category: hasCategoryInList ? q.category : '',
+      level: q.level,
       options: [q.optionA || '', q.optionB || '', q.optionC || '', q.optionD || ''],
-      correctOption: (q.correctOption?.charCodeAt(0) ?? 65) - 65,
+      correctOption: correctIdx,
       explanation: q.explanation || '',
       imageUrl: q.imageUrl || ''
     });
@@ -205,108 +270,16 @@ const AdminQuestions: React.FC = () => {
 
   const openCreate = () => {
     setImageUploadError('');
+    setFormError('');
     setEditingQ(null);
+    setUseCustomCategory(false);
+    setCustomCategory('');
     setForm({ content: '', category: categories[0] || '', level: 'Sơ cấp', options: ['', '', '', ''], correctOption: 0, explanation: '', imageUrl: '' });
     setShowModal(true);
   };
 
-  const openImportModal = () => {
-    setImportError('');
-    setShowImportModal(true);
-  };
-
-
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0] ?? null;
-    setSelectedFile(f);
-    setImportResult(null);
-    setImportError('');
-  };
-
-  const handleDropFile = (e: React.DragEvent) => {
-    e.preventDefault();
-    const f = e.dataTransfer.files[0];
-    if (f && (f.name.endsWith('.pdf') || f.name.endsWith('.docx'))) {
-      setSelectedFile(f);
-      setImportResult(null);
-      setImportError('');
-    }
-  };
-
-  const handleImportScan = async () => {
-    if (!selectedFile) return;
-    setImporting(true);
-    setImportError('');
-    setImportResult(null);
-    try {
-      const fd = new FormData();
-      fd.append('file', selectedFile);
-      const res = await examsApi.parseVisionSmart(fd);
-      setImportResult(res.data);
-      // Mặc định chọn tất cả câu hỏi
-      setCheckedQuestions(new Set(res.data.questions.map((_: ParsedQuestion, i: number) => i)));
-    } catch (e: any) {
-      setImportError(e.response?.data?.message ?? 'Lỗi kết nối tới server. Vui lòng thử lại.');
-      if (e.response?.data?.error) {
-        console.error('[Vision Import Error]', e.response.data.error, e.response.data.inner);
-      }
-
-    } finally { setImporting(false); }
-  };
-
-  const toggleCheck = (idx: number) => {
-    setCheckedQuestions(prev => {
-      const next = new Set(prev);
-      next.has(idx) ? next.delete(idx) : next.add(idx);
-      return next;
-    });
-  };
-
-  const toggleExpand = (idx: number) => {
-    setExpandedQuestions(prev => {
-      const next = new Set(prev);
-      next.has(idx) ? next.delete(idx) : next.add(idx);
-      return next;
-    });
-  };
-
-  const handleSaveImport = async () => {
-    if (!importResult || checkedQuestions.size === 0) return;
-    setSavingImport(true);
-    let saved = 0;
-    let failed = 0;
-    for (const idx of checkedQuestions) {
-      const q = importResult.questions[idx];
-      try {
-        await questionsApi.create({
-          content: q.text,
-          optionA: q.options?.[0] ?? '',
-          optionB: q.options?.[1] ?? '',
-          optionC: q.options?.[2] ?? null,
-          optionD: q.options?.[3] ?? null,
-          correctOption: q.answer,
-          category: importCategory || 'Chưa phân loại',
-          level: importLevel,
-          isActive: true,
-          scorePerQuestion: 1.0,
-          imageUrl: q.imageUrl ?? null,
-        });
-        saved++;
-      } catch { failed++; }
-    }
-    setSavingImport(false);
-    await fetchQuestions();
-    try {
-      const r = await questionsApi.getCategories();
-      setCategories(r.data);
-    } catch (e) {
-      console.error(e);
-    }
-    showToastMessage(
-      `Đã lưu ${saved} câu hỏi vào ngân hàng.${failed > 0 ? ` (${failed} câu thất bại)` : ''}`,
-      failed > 0 && saved === 0 ? 'error' : failed > 0 ? 'warning' : 'success'
-    );
-    setShowImportModal(false);
+  const openExcelImportModal = () => {
+    setShowExcelImportModal(true);
   };
 
   const handleExport = async () => {
@@ -381,7 +354,8 @@ const AdminQuestions: React.FC = () => {
   });
 
   const totalPages = Math.ceil(filtered.length / itemsPerPage);
-  const paginatedQuestions = filtered.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+  const safeCurrentPage = totalPages > 0 ? Math.min(currentPage, totalPages) : 1;
+  const paginatedQuestions = filtered.slice((safeCurrentPage - 1) * itemsPerPage, safeCurrentPage * itemsPerPage);
 
   return (
     <AdminLayout>
@@ -406,11 +380,11 @@ const AdminQuestions: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={openImportModal}
+              onClick={openExcelImportModal}
               className="flex items-center gap-2 bg-surface-card text-primary border border-primary/30 px-4 py-2.5 rounded-xl text-sm font-bold hover:bg-primary-light transition-colors shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
-              <Upload size={17} aria-hidden="true" />
-              Import từ file (AI)
+              <FileSpreadsheet size={17} aria-hidden="true" />
+              Import Excel
             </button>
             <button
               type="button"
@@ -443,7 +417,10 @@ const AdminQuestions: React.FC = () => {
                 placeholder="Tìm kiếm nội dung câu hỏi..."
                 className="w-full pl-10 pr-4 py-2.5 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 transition-all"
                 value={search}
-                onChange={e => setSearch(e.target.value)}
+                onChange={e => {
+                  setSearch(e.target.value);
+                  setCurrentPage(1);
+                }}
               />
             </div>
             <div className="flex items-center gap-2 text-sm text-slate-600 font-medium shrink-0">
@@ -458,7 +435,10 @@ const AdminQuestions: React.FC = () => {
               <button
                 type="button"
                 key={cat}
-                onClick={() => setSelectedCat(cat)}
+                onClick={() => {
+                  setSelectedCat(cat);
+                  setCurrentPage(1);
+                }}
                 aria-pressed={selectedCat === cat}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors border focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
                   selectedCat === cat
@@ -477,7 +457,10 @@ const AdminQuestions: React.FC = () => {
               <button
                 type="button"
                 key={lvl}
-                onClick={() => setSelectedLevel(lvl)}
+                onClick={() => {
+                  setSelectedLevel(lvl);
+                  setCurrentPage(1);
+                }}
                 aria-pressed={selectedLevel === lvl}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors border focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
                   selectedLevel === lvl
@@ -536,11 +519,9 @@ const AdminQuestions: React.FC = () => {
                       {/* Hiển thị ảnh đính kèm câu hỏi (nếu có) */}
                       {q.imageUrl && (
                         <div className="mt-3">
-                          <img
-                            src={getImageUrl(q.imageUrl)!}
+                          <QuestionImagePreview
+                            url={q.imageUrl}
                             alt={`Ảnh đính kèm câu hỏi ${q.questionId}`}
-                            className="max-h-48 rounded-xl border border-surface-border object-contain bg-surface-bg"
-                            onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
                           />
                         </div>
                       )}
@@ -583,7 +564,7 @@ const AdminQuestions: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setDeleteTargetId(q.questionId)}
+                        onClick={() => setDeleteTarget(q)}
                         aria-label={`Xóa câu hỏi ${q.questionId}`}
                         title="Xóa câu hỏi"
                         className="w-9 h-9 flex items-center justify-center text-red-600 hover:bg-red-50 rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
@@ -599,19 +580,19 @@ const AdminQuestions: React.FC = () => {
                 <div className="flex justify-center items-center gap-6 mt-4 pt-4 border-t border-surface-border">
                   <button
                     type="button"
-                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                    disabled={currentPage === 1}
+                    onClick={() => setCurrentPage(() => Math.max(1, safeCurrentPage - 1))}
+                    disabled={safeCurrentPage === 1}
                     className="text-sm font-medium text-primary hover:text-primary-dark disabled:text-slate-300 transition-colors"
                   >
                     Trang trước
                   </button>
                   <span className="text-sm text-slate-600 font-medium">
-                    Hiển thị trang {currentPage} / {totalPages}
+                    Hiển thị trang {safeCurrentPage} / {totalPages}
                   </span>
                   <button
                     type="button"
-                    onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                    disabled={currentPage === totalPages}
+                    onClick={() => setCurrentPage(() => Math.min(totalPages, safeCurrentPage + 1))}
+                    disabled={safeCurrentPage === totalPages}
                     className="text-sm font-medium text-primary hover:text-primary-dark disabled:text-slate-300 transition-colors"
                   >
                     Trang sau
@@ -633,6 +614,15 @@ const AdminQuestions: React.FC = () => {
           closeOnEsc={!saving}
         >
           <form onSubmit={handleSave} className="space-y-4">
+            {formError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 p-3.5 bg-red-50 border border-red-200 rounded-xl text-red-800 text-xs font-semibold"
+              >
+                <AlertCircle size={16} className="shrink-0 mt-0.5 text-red-600" aria-hidden="true" />
+                <span>{formError}</span>
+              </div>
+            )}
             <div>
               <label htmlFor={contentInputId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                 Nội dung câu hỏi
@@ -656,17 +646,16 @@ const AdminQuestions: React.FC = () => {
                 /* Đang có ảnh — hiển thị preview + nút thay/xóa */
                 <div className="border border-surface-border rounded-2xl overflow-hidden bg-surface-bg">
                   <div className="flex items-center justify-center p-4">
-                    <img
-                      src={getImageUrl(form.imageUrl)!}
+                    <QuestionImagePreview
+                      url={form.imageUrl}
                       alt="Ảnh đính kèm câu hỏi"
                       className="max-h-56 object-contain rounded-xl"
-                      onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
                     />
                   </div>
                   <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
                     <label
                       className={`flex-1 min-w-[140px] flex items-center justify-center gap-1.5 py-2.5 bg-primary-light hover:bg-primary/15 border border-primary/25 text-primary-dark rounded-xl text-xs font-bold transition-colors ${
-                        uploadingImage ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
+                        uploadingImage || saving ? 'opacity-60 pointer-events-none' : 'cursor-pointer'
                       }`}
                     >
                       {uploadingImage ? (
@@ -677,15 +666,15 @@ const AdminQuestions: React.FC = () => {
                       <input
                         type="file"
                         accept="image/*"
-                        disabled={uploadingImage}
+                        disabled={uploadingImage || saving}
                         className="sr-only"
                         onChange={handleQuestionImageUpload}
                       />
                     </label>
                     <button
                       type="button"
-                      disabled={uploadingImage}
-                      onClick={() => { setForm({ ...form, imageUrl: '' }); setImageUploadError(''); }}
+                      disabled={uploadingImage || saving}
+                      onClick={() => { setForm(f => ({ ...f, imageUrl: '' })); setImageUploadError(''); }}
                       className="flex items-center gap-1.5 px-3.5 py-2.5 bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 rounded-xl text-xs font-bold transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
                     >
                       <X size={13} aria-hidden="true" /> Xóa ảnh
@@ -732,34 +721,40 @@ const AdminQuestions: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label htmlFor={categorySelectId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                  Danh mục
-                </label>
-                <select
-                  id={categorySelectId}
-                  required
-                  className="w-full px-3.5 py-2.5 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
-                  value={form.category}
-                  onChange={e => setForm({ ...form, category: e.target.value })}
-                >
-                  <option value="">-- Chọn danh mục --</option>
-                  {categories.map(c => <option key={c} value={c}>{c}</option>)}
-                  <option value="New">+ Thêm danh mục mới...</option>
-                </select>
-                {form.category === 'New' && (
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor={categorySelectId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                    Danh mục
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setUseCustomCategory(v => !v)}
+                    className="text-[11px] font-semibold text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded"
+                  >
+                    {useCustomCategory ? 'Chọn từ danh sách' : '+ Nhập danh mục mới'}
+                  </button>
+                </div>
+                {useCustomCategory ? (
                   <input
+                    id={categorySelectId}
                     type="text"
-                    aria-label="Nhập tên danh mục mới"
+                    required
+                    maxLength={50}
                     placeholder="Nhập tên danh mục mới..."
-                    className="w-full mt-2 px-3.5 py-2 bg-surface-card border border-primary rounded-xl text-sm text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/20"
-                    autoFocus
-                    onBlur={e => {
-                      if (e.target.value) {
-                        setForm({ ...form, category: e.target.value });
-                        if (!categories.includes(e.target.value)) setCategories([...categories, e.target.value]);
-                      } else setForm({ ...form, category: '' });
-                    }}
+                    className="w-full px-3.5 py-2.5 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
+                    value={customCategory}
+                    onChange={e => setCustomCategory(e.target.value)}
                   />
+                ) : (
+                  <select
+                    id={categorySelectId}
+                    required
+                    className="w-full px-3.5 py-2.5 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
+                    value={form.category}
+                    onChange={e => setForm({ ...form, category: e.target.value })}
+                  >
+                    <option value="" disabled hidden>Chọn danh mục...</option>
+                    {categories.map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
                 )}
               </div>
               <div>
@@ -805,9 +800,9 @@ const AdminQuestions: React.FC = () => {
                     <span className="text-xs font-bold text-slate-600 w-4">{letter}</span>
                     <input
                       type="text"
-                      required
+                      required={idx < 2 || form.correctOption === idx}
                       aria-label={`Nội dung đáp án ${letter}`}
-                      placeholder={`Nhập đáp án ${letter}...`}
+                      placeholder={idx < 2 ? `Nhập đáp án ${letter}...` : `Nhập đáp án ${letter} (tùy chọn)...`}
                       className="flex-1 min-w-0 bg-transparent border-none text-sm text-slate-900 focus:outline-none placeholder:text-slate-400"
                       value={opt}
                       onChange={e => {
@@ -858,264 +853,27 @@ const AdminQuestions: React.FC = () => {
           </form>
         </Modal>
 
-        {/* ── MODAL: Import từ file PDF/Word ──────────────────────────────────── */}
-        <Modal
-          isOpen={showImportModal}
-          onClose={() => !importing && !savingImport && setShowImportModal(false)}
-          title="Import câu hỏi từ file"
-          subtitle="AI sẽ đọc file và trích xuất câu hỏi + hình ảnh tự động"
-          size="2xl"
-          headerIcon={<Upload size={20} aria-hidden="true" />}
-          closeOnBackdrop={!importing && !savingImport}
-          closeOnEsc={!importing && !savingImport}
-          footer={
-            importResult ? (
-              <>
-                <button
-                  type="button"
-                  disabled={savingImport}
-                  onClick={() => setShowImportModal(false)}
-                  className="w-full sm:w-auto px-5 py-2.5 border border-surface-border text-slate-700 font-bold hover:bg-surface-muted rounded-xl transition-colors text-sm disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveImport}
-                  disabled={savingImport || checkedQuestions.size === 0}
-                  className="w-full sm:w-auto bg-primary text-white py-2.5 px-6 rounded-xl font-bold hover:bg-primary-dark disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 shadow-lg shadow-primary/15 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                >
-                  {savingImport
-                    ? <><Loader2 size={16} className="animate-spin" aria-hidden="true" /> Đang lưu...</>
-                    : <><Check size={16} aria-hidden="true" /> Lưu {checkedQuestions.size} câu hỏi vào ngân hàng</>}
-                </button>
-              </>
-            ) : undefined
-          }
-        >
-          <div className="space-y-5">
-            {/* Upload zone */}
-            {!importResult && (
-              <>
-                <button
-                  type="button"
-                  className={`w-full border-2 border-dashed rounded-2xl p-6 sm:p-8 text-center cursor-pointer transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
-                    selectedFile
-                      ? 'border-primary bg-primary-light/40'
-                      : 'border-surface-border hover:border-primary/50 hover:bg-primary-light/20'
-                  }`}
-                  onClick={() => fileInputRef.current?.click()}
-                  onDragOver={e => e.preventDefault()}
-                  onDrop={handleDropFile}
-                >
-                  <input ref={fileInputRef} type="file" accept=".pdf,.docx" className="hidden" onChange={handleFileSelect} />
-                  {selectedFile ? (
-                    <div className="flex flex-col items-center gap-2">
-                      <div className="w-12 h-12 rounded-2xl bg-primary-light text-primary flex items-center justify-center">
-                        <FileText size={24} aria-hidden="true" />
-                      </div>
-                      <p className="font-bold text-slate-900 break-all">{selectedFile.name}</p>
-                      <p className="text-sm text-slate-600">{(selectedFile.size / 1024).toFixed(0)} KB</p>
-                      <p className="text-xs font-semibold text-primary">Nhấn để đổi file</p>
-                    </div>
-                  ) : (
-                    <div className="flex flex-col items-center gap-3">
-                      <div className="w-14 h-14 rounded-2xl bg-surface-muted text-slate-500 flex items-center justify-center">
-                        <Upload size={26} aria-hidden="true" />
-                      </div>
-                      <div>
-                        <p className="font-bold text-slate-800">Kéo thả hoặc nhấn để chọn file</p>
-                        <p className="text-sm text-slate-500 mt-1">Hỗ trợ PDF, DOCX — Tối đa 20MB</p>
-                      </div>
-                    </div>
-                  )}
-                </button>
-
-                {/* Metadata */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label htmlFor={importCatId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                      Danh mục cho câu hỏi
-                    </label>
-                    <select
-                      id={importCatId}
-                      className="w-full px-3.5 py-2.5 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
-                      value={importCategory}
-                      onChange={e => setImportCategory(e.target.value)}
-                    >
-                      <option value="">Chưa phân loại</option>
-                      {categories.map(c => <option key={c} value={c}>{c}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor={importLevelId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                      Độ khó
-                    </label>
-                    <select
-                      id={importLevelId}
-                      className="w-full px-3.5 py-2.5 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
-                      value={importLevel}
-                      onChange={e => setImportLevel(e.target.value)}
-                    >
-                      <option>Sơ cấp</option><option>Trung cấp</option><option>Cao cấp</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Error */}
-                {importError && (
-                  <div role="alert" className="flex items-start gap-3 p-4 bg-red-50 border border-red-200 rounded-2xl text-red-800 text-sm font-medium">
-                    <AlertCircle size={18} className="shrink-0 mt-0.5 text-red-600" aria-hidden="true" />
-                    <span>{importError}</span>
-                  </div>
-                )}
-
-                {/* Scan button */}
-                <button
-                  type="button"
-                  onClick={handleImportScan}
-                  disabled={!selectedFile || importing}
-                  className="w-full py-3.5 bg-primary text-white font-bold rounded-xl hover:bg-primary-dark disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2 shadow-lg shadow-primary/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                >
-                  {importing ? (
-                    <><Loader2 size={18} className="animate-spin" aria-hidden="true" /> AI đang đọc file... (có thể mất 1-3 phút)</>
-                  ) : (
-                    <><Eye size={18} aria-hidden="true" /> Quét file bằng AI Vision</>
-                  )}
-                </button>
-              </>
-            )}
-
-            {/* Results */}
-            {importResult && (
-              <div className="space-y-4">
-                {/* Summary bar */}
-                <div className="flex items-center gap-3 p-4 bg-emerald-50 border border-emerald-200 rounded-2xl">
-                  <Check size={20} className="text-emerald-700 shrink-0" aria-hidden="true" />
-                  <div className="flex-1 min-w-0">
-                    <p className="font-bold text-emerald-900 text-sm">{importResult.message}</p>
-                    <p className="text-xs text-emerald-800 mt-0.5">
-                      {importResult.totalImages > 0 && `${importResult.totalImages} hình ảnh đã lưu vào server • `}
-                      Đã chọn {checkedQuestions.size}/{importResult.totalQuestions} câu để lưu
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setImportResult(null)}
-                    className="text-xs font-semibold text-slate-600 hover:text-slate-900 underline shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded px-1"
-                  >
-                    Quét lại
-                  </button>
-                </div>
-
-                {/* Select all toggle */}
-                <div className="flex items-center gap-3">
-                  <label className="flex items-center gap-2 cursor-pointer text-sm font-bold text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={checkedQuestions.size === importResult.questions.length}
-                      onChange={() => {
-                        if (checkedQuestions.size === importResult.questions.length) {
-                          setCheckedQuestions(new Set());
-                        } else {
-                          setCheckedQuestions(new Set(importResult.questions.map((_, i) => i)));
-                        }
-                      }}
-                      className="w-4 h-4 accent-primary rounded"
-                    />
-                    Chọn tất cả
-                  </label>
-                </div>
-
-                {/* Question cards */}
-                <div className="space-y-3">
-                  {importResult.questions.map((q, idx) => (
-                    <div
-                      key={idx}
-                      className={`border rounded-2xl overflow-hidden transition-all ${
-                        checkedQuestions.has(idx)
-                          ? 'border-primary/40 bg-primary-light/25'
-                          : 'border-surface-border bg-surface-card'
-                      }`}
-                    >
-                      <div className="flex items-start gap-3 p-4">
-                        <input
-                          type="checkbox"
-                          checked={checkedQuestions.has(idx)}
-                          onChange={() => toggleCheck(idx)}
-                          aria-label={`Chọn câu hỏi ${idx + 1}`}
-                          className="mt-1 w-4 h-4 accent-primary rounded shrink-0"
-                        />
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-1 flex-wrap">
-                            <span className="text-xs font-bold text-slate-600">Câu {idx + 1}</span>
-                            {q.imageUrl && (
-                              <span className="px-2 py-0.5 bg-teal-50 text-teal-800 border border-teal-200 text-[11px] font-bold rounded-full inline-flex items-center gap-1">
-                                <Image size={10} aria-hidden="true" /> Có ảnh
-                              </span>
-                            )}
-                            <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[11px] font-bold rounded-full">
-                              Đáp án: {q.answer}
-                            </span>
-                          </div>
-                          <p className="text-sm font-semibold text-slate-900 leading-relaxed break-words">{q.text}</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => toggleExpand(idx)}
-                          aria-label={expandedQuestions.has(idx) ? `Thu gọn câu ${idx + 1}` : `Xem chi tiết câu ${idx + 1}`}
-                          aria-expanded={expandedQuestions.has(idx)}
-                          className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-800 hover:bg-surface-muted shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                        >
-                          {expandedQuestions.has(idx) ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
-                        </button>
-                      </div>
-
-                      {/* Expanded: ảnh + đáp án */}
-                      {expandedQuestions.has(idx) && (
-                        <div className="px-4 pb-4 pt-3 border-t border-surface-border space-y-3">
-                          {/* Ảnh đính kèm */}
-                          {q.imageUrl && (
-                            <div>
-                              <p className="text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-2 flex items-center gap-1">
-                                <Image size={11} aria-hidden="true" /> Hình ảnh đính kèm câu hỏi
-                              </p>
-                              <img
-                                src={getImageUrl(q.imageUrl)!}
-                                alt={`Ảnh câu hỏi ${idx + 1}`}
-                                className="max-h-64 rounded-xl border border-surface-border object-contain bg-surface-bg"
-                                onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
-                              />
-                            </div>
-                          )}
-                          {/* Danh sách đáp án */}
-                          <div className="grid grid-cols-1 gap-1.5">
-                            {(q.options ?? []).map((opt, oi) => (
-                              <div
-                                key={oi}
-                                className={`flex items-center gap-2 px-3 py-2 rounded-xl text-sm ${
-                                  String.fromCharCode(65 + oi) === q.answer
-                                    ? 'bg-emerald-100 text-emerald-900 font-bold'
-                                    : 'bg-surface-bg text-slate-700'
-                                }`}
-                              >
-                                <span className="font-bold w-5 shrink-0">{String.fromCharCode(65 + oi)}.</span>
-                                <span className="flex-1 break-words">{opt}</span>
-                                {String.fromCharCode(65 + oi) === q.answer && (
-                                  <Check size={14} className="ml-auto shrink-0 text-emerald-700" aria-hidden="true" />
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </Modal>
+        {/* ── MODAL: Import câu hỏi từ file Excel ───────────────────────────── */}
+        <ExcelQuestionImportModal
+          isOpen={showExcelImportModal}
+          onClose={() => setShowExcelImportModal(false)}
+          categories={categories}
+          defaultCategory={selectedCat !== 'All' ? selectedCat : ''}
+          defaultLevel={selectedLevel !== 'All' ? selectedLevel : 'Sơ cấp'}
+          onSuccess={async (res) => {
+            await fetchQuestions();
+            try {
+              const r = await questionsApi.getCategories();
+              setCategories(r.data);
+            } catch (e) {
+              console.error(e);
+            }
+            showToastMessage(
+              res.message,
+              res.insertedCount > 0 ? 'success' : 'warning'
+            );
+          }}
+        />
 
         {/* ── MODAL: Xuất dữ liệu Excel ─────────────────────────────────────── */}
         <Modal
@@ -1192,11 +950,23 @@ const AdminQuestions: React.FC = () => {
 
         {/* ── CONFIRM DIALOG: Xóa câu hỏi ──────────────────────────────────── */}
         <ConfirmDialog
-          isOpen={deleteTargetId !== null}
-          onClose={() => !deleting && setDeleteTargetId(null)}
+          isOpen={deleteTarget !== null}
+          onClose={() => !deleting && setDeleteTarget(null)}
           onConfirm={confirmDelete}
           title="Xóa câu hỏi khỏi ngân hàng?"
-          description="Hành động này không thể hoàn tác. Bạn có chắc chắn muốn xóa câu hỏi này?"
+          description={
+            deleteTarget ? (
+              <div className="space-y-1.5">
+                <p>
+                  Bạn có chắc chắn muốn xóa câu hỏi <strong>ID {deleteTarget.questionId}</strong>
+                  {deleteTarget.imageUrl ? ' (kèm ảnh đính kèm)' : ''}? Hành động này không thể hoàn tác.
+                </p>
+                <p className="text-xs text-slate-500 line-clamp-2 italic">"{deleteTarget.content}"</p>
+              </div>
+            ) : (
+              'Hành động này không thể hoàn tác. Bạn có chắc chắn muốn xóa câu hỏi này?'
+            )
+          }
           confirmLabel="Xóa câu hỏi"
           cancelLabel="Hủy"
           variant="danger"
