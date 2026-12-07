@@ -17,10 +17,12 @@ import {
   ListChecks,
   Archive,
   RotateCcw,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { stripCreatedByAI } from '../../utils/strings';
 import { getImageUrl } from '../../utils/imageUrl';
 import { Modal, ConfirmDialog, Toast, Badge } from '../../components/ui';
+import ExcelQuestionImportModal from '../../components/admin/ExcelQuestionImportModal';
 
 const FIXED_TOTAL_SCORE = 10;
 const MIN_TIME_LIMIT = 15;
@@ -169,6 +171,7 @@ const AdminExams: React.FC = () => {
   const [bankShowAllCategories, setBankShowAllCategories] = useState(false);
   const [busyQuestionId, setBusyQuestionId] = useState<number | null>(null);
   const [reordering, setReordering] = useState(false);
+  const [showExamExcelImport, setShowExamExcelImport] = useState(false);
   const dragSrc = useRef<{ source: 'bank' | 'exam' | null; questionId: number | null }>({
     source: null,
     questionId: null,
@@ -498,6 +501,7 @@ const AdminExams: React.FC = () => {
 
   const closeManage = () => {
     setManagingExam(null);
+    setShowExamExcelImport(false);
     setExamQuestions([]);
     setAvailableQuestions([]);
     setQSearch('');
@@ -1687,18 +1691,34 @@ const AdminExams: React.FC = () => {
               {/* Left — Câu hỏi trong đề */}
               <div className="border-b lg:border-b-0 lg:border-r border-surface-border flex flex-col min-h-[280px] lg:min-h-0">
                 <div className="px-4 py-3 bg-primary-light/50 border-b border-primary/15 shrink-0">
-                  <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
                     <span className="text-sm font-bold text-primary-dark">Câu hỏi trong đề</span>
-                    <span
-                      className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
-                        examQuestions.length >= MIN_QUESTION_COUNT &&
-                        examQuestions.length <= MAX_QUESTION_COUNT
-                          ? 'bg-primary-light text-primary-dark'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}
-                    >
-                      {examQuestions.length}/{MAX_QUESTION_COUNT} câu
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isAtMaxQuestions || managingExam.status === 'Archived'}
+                        onClick={() => setShowExamExcelImport(true)}
+                        title={
+                          isAtMaxQuestions
+                            ? `Đề thi đã đạt tối đa ${MAX_QUESTION_COUNT} câu hỏi`
+                            : 'Import câu hỏi từ file Excel và gắn vào đề'
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-primary/30 text-primary-dark text-xs font-bold hover:bg-primary hover:text-white hover:border-primary disabled:opacity-45 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                      >
+                        <FileSpreadsheet size={13} aria-hidden="true" />
+                        <span>Import Excel</span>
+                      </button>
+                      <span
+                        className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
+                          examQuestions.length >= MIN_QUESTION_COUNT &&
+                          examQuestions.length <= MAX_QUESTION_COUNT
+                            ? 'bg-primary-light text-primary-dark'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {examQuestions.length}/{MAX_QUESTION_COUNT} câu
+                      </span>
+                    </div>
                   </div>
                   <div className="relative">
                     <label htmlFor={qSearchInputId} className="sr-only">
@@ -1991,6 +2011,35 @@ const AdminExams: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      {/* Modal: Import Excel trực tiếp vào đề thi */}
+      <ExcelQuestionImportModal
+        isOpen={Boolean(managingExam) && showExamExcelImport}
+        onClose={() => setShowExamExcelImport(false)}
+        categories={allKnownCategories}
+        defaultCategory={managingExam?.category || ''}
+        defaultLevel={managingExam?.level || 'Sơ cấp'}
+        examId={managingExam?.examId}
+        examTitle={managingExam ? stripCreatedByAI(managingExam.title) : undefined}
+        remainingExamSlots={Math.max(0, MAX_QUESTION_COUNT - examQuestions.length)}
+        onSuccess={async (res) => {
+          if (managingExam) {
+            await fetchManageData(managingExam, { silent: true });
+          }
+          try {
+            const catRes = await questionsApi.getCategories();
+            if (Array.isArray(catRes.data)) {
+              setQuestionCategories(catRes.data as string[]);
+            }
+          } catch (e) {
+            console.error(e);
+          }
+          setToast({
+            message: res.message,
+            variant: res.insertedCount > 0 ? 'success' : 'warning',
+          });
+        }}
+      />
 
       {/* Confirm Dialog: Duyệt & Đăng đề thi */}
       <ConfirmDialog

@@ -90,6 +90,67 @@ export const usersApi = {
   getHistory: (id: number) => api.get(`/Users/${id}/history`),
 };
 
+export interface ExcelImportPreviewRow {
+  rowNumber: number;
+  status: 'valid' | 'invalid' | 'duplicate_in_file' | 'duplicate_in_db';
+  message: string;
+  duplicateQuestionId?: number | null;
+  duplicateRowNumber?: number | null;
+  content: string;
+  optionA: string;
+  optionB: string;
+  optionC?: string | null;
+  optionD?: string | null;
+  correctOption: string;
+  category: string;
+  level: string;
+  explanation?: string | null;
+  imageUrl?: string | null;
+  imageBase64?: string | null;
+  imageMimeType?: string | null;
+  imageExtension?: string | null;
+}
+
+export interface ExcelImportPreviewResponse {
+  totalRows: number;
+  validCount: number;
+  duplicateCount: number;
+  invalidCount: number;
+  examCurrentQuestionCount?: number | null;
+  remainingExamCapacity?: number | null;
+  maxExamQuestionCount: number;
+  rows: ExcelImportPreviewRow[];
+}
+
+export interface ExcelImportCommitItem {
+  content: string;
+  optionA: string;
+  optionB: string;
+  optionC?: string | null;
+  optionD?: string | null;
+  correctOption: string;
+  category: string;
+  level: string;
+  explanation?: string | null;
+  imageUrl?: string | null;
+  imageBase64?: string | null;
+  imageExtension?: string | null;
+}
+
+export interface CommitExcelImportRequest {
+  items: ExcelImportCommitItem[];
+  examId?: number;
+}
+
+export interface ExcelImportCommitResponse {
+  message: string;
+  insertedCount: number;
+  skippedDuplicateCount: number;
+  skippedInvalidCount: number;
+  attachedToExamCount: number;
+  insertedQuestionIds: number[];
+}
+
 export const questionsApi = {
   getAll: () => api.get('/Questions'),
   getCategories: () => api.get('/Questions/categories'),
@@ -97,6 +158,14 @@ export const questionsApi = {
   update: (id: number, data: object) => api.put(`/Questions/${id}`, data),
   delete: (id: number) => api.delete(`/Questions/${id}`),
   uploadImage: (formData: FormData) => api.post('/Questions/upload-image', formData),
+  downloadImportTemplate: () =>
+    api.get('/Questions/import-template', { responseType: 'blob' }),
+  previewExcelImport: (formData: FormData) =>
+    api.post<ExcelImportPreviewResponse>('/Questions/import-excel/preview', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+  commitExcelImport: (data: CommitExcelImportRequest) =>
+    api.post<ExcelImportCommitResponse>('/Questions/import-excel/commit', data),
 };
 
 export interface SaveAnswerPayload {
