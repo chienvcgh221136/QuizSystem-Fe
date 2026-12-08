@@ -1,87 +1,174 @@
-import { createContext, useContext, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { authApi } from '../api/services';
+import { AuthContext } from './auth-context';
+import type { User } from './auth-context';
 
-interface User {
-  userId: number;
-  username: string;
-  fullName: string;
-  email: string;
-  role: string;
-}
-
-interface AuthContextType {
-  user: User | null;
+interface AuthState {
   token: string | null;
-  login: (username: string, password: string) => Promise<void>;
-  logout: () => void;
-  isAdmin: boolean;
-  isAuthenticated: boolean;
+  user: User | null;
 }
 
-const AuthContext = createContext<AuthContextType | null>(null);
+const parseStoredUser = (raw: string | null): User | null => {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<User> | null;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      typeof parsed.userId === 'number' &&
+      typeof parsed.username === 'string' &&
+      typeof parsed.role === 'string'
+    ) {
+      return parsed as User;
+    }
+  } catch (e) {
+    console.error('Failed to parse stored user', e);
+  }
+  return null;
+};
+
+const isTokenExpired = (token: string | null): boolean => {
+  if (!token) return true;
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const payload = JSON.parse(atob(padded)) as { exp?: unknown };
+    if (typeof payload.exp === 'number') {
+      return payload.exp * 1000 <= Date.now();
+    }
+  } catch {
+    return false;
+  }
+  return false;
+};
+
+const clearPersistedAuth = () => {
+  localStorage.removeItem('token');
+  localStorage.removeItem('user');
+};
+
+const decodeParamValue = (raw: string | null): string | null => {
+  if (!raw) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+};
+
+const resolveInitialAuthState = (): AuthState => {
+  const isEmbedded = window.self !== window.top;
+  const searchParams = new URLSearchParams(window.location.search);
+  const hashRaw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
+  const hashParams = new URLSearchParams(hashRaw);
+
+  // Ưu tiên hash fragment (#token=...&user=...); chỉ chấp nhận query string (?token=...) khi chạy trong iframe embed
+  const rawToken =
+    hashParams.get('token') ?? (isEmbedded ? searchParams.get('token') : null);
+  const rawUser =
+    hashParams.get('user') ?? (isEmbedded ? searchParams.get('user') : null);
+
+  if (searchParams.has('token') || searchParams.has('user') || hashParams.has('token') || hashParams.has('user')) {
+    const isEmbedFlag = searchParams.get('embed');
+    const cleanSearch = isEmbedFlag ? `?embed=${encodeURIComponent(isEmbedFlag)}` : '';
+    window.history.replaceState({}, document.title, `${window.location.pathname}${cleanSearch}`);
+  }
+
+  if (rawToken && !isTokenExpired(rawToken)) {
+    const parsedUrlUser = parseStoredUser(decodeParamValue(rawUser));
+    if (parsedUrlUser) {
+      localStorage.setItem('token', rawToken);
+      localStorage.setItem('user', JSON.stringify(parsedUrlUser));
+      return { token: rawToken, user: parsedUrlUser };
+    }
+  }
+
+  const storedToken = localStorage.getItem('token');
+  const storedUser = parseStoredUser(localStorage.getItem('user'));
+  if (!storedToken || !storedUser || isTokenExpired(storedToken)) {
+    clearPersistedAuth();
+    return { token: null, user: null };
+  }
+
+  return { token: storedToken, user: storedUser };
+};
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [user, setUser] = useState<User | null>(() => {
-    const params = new URLSearchParams(window.location.search);
-    const urlUser = params.get('user');
-    if (urlUser) {
-      try {
-        const parsed = JSON.parse(decodeURIComponent(urlUser));
-        localStorage.setItem('user', JSON.stringify(parsed));
-        return parsed;
-      } catch (e) {
-        console.error("Failed to parse user from URL", e);
+  const [authState, setAuthState] = useState<AuthState>(resolveInitialAuthState);
+
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== 'token' && event.key !== 'user' && event.key !== null) return;
+      const storedToken = localStorage.getItem('token');
+      const storedUser = parseStoredUser(localStorage.getItem('user'));
+      if (!storedToken || !storedUser || isTokenExpired(storedToken)) {
+        setAuthState({ token: null, user: null });
+      } else {
+        setAuthState({ token: storedToken, user: storedUser });
       }
-    }
-    const stored = localStorage.getItem('user');
-    return stored ? JSON.parse(stored) : null;
-  });
+    };
 
-  const [token, setToken] = useState<string | null>(() => {
-    const params = new URLSearchParams(window.location.search);
-    const urlToken = params.get('token');
-    const isEmbed = params.get('embed');
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
 
-    if (urlToken) {
-      localStorage.setItem('token', urlToken);
+  useEffect(() => {
+    if (window.self === window.top) return;
 
-      const newUrl = isEmbed ? `${window.location.pathname}?embed=${isEmbed}` : window.location.pathname;
-      window.history.replaceState({}, document.title, newUrl);
-      return urlToken;
-    }
-    return localStorage.getItem('token');
-  });
+    const allowedOrigin = import.meta.env.VITE_EMBED_PARENT_ORIGIN as string | undefined;
+    const handleMessage = (event: MessageEvent) => {
+      if (event.source !== window.parent) return;
+      if (allowedOrigin && event.origin !== allowedOrigin) return;
 
-  const login = async (username: string, password: string) => {
-    const res = await authApi.login(username, password);
-    const { token, user } = res.data;
-    localStorage.setItem('token', token);
-    localStorage.setItem('user', JSON.stringify(user));
-    setToken(token);
-    setUser(user);
+      const data = event.data as { type?: unknown; token?: unknown; user?: unknown } | null;
+      if (!data || data.type !== 'QUIZCHAT_AUTH' || typeof data.token !== 'string') return;
+      if (isTokenExpired(data.token)) return;
+
+      const nextUser =
+        typeof data.user === 'string'
+          ? parseStoredUser(data.user)
+          : parseStoredUser(JSON.stringify(data.user));
+      if (!nextUser) return;
+
+      localStorage.setItem('token', data.token);
+      localStorage.setItem('user', JSON.stringify(nextUser));
+      setAuthState({ token: data.token, user: nextUser });
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
+
+  const login = async (username: string, password: string): Promise<User> => {
+    const res = await authApi.login(username.trim(), password);
+    const { token: nextToken, user: nextUser } = res.data as { token: string; user: User };
+    localStorage.setItem('token', nextToken);
+    localStorage.setItem('user', JSON.stringify(nextUser));
+    setAuthState({ token: nextToken, user: nextUser });
+    return nextUser;
   };
 
   const logout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-    setToken(null);
-    setUser(null);
+    clearPersistedAuth();
+    setAuthState({ token: null, user: null });
   };
+
+  const { token, user } = authState;
+  const isAuthenticated = Boolean(token && user && !isTokenExpired(token));
 
   return (
     <AuthContext.Provider value={{
-      user, token, login, logout,
+      user,
+      token,
+      login,
+      logout,
       isAdmin: user?.role === 'Admin',
-      isAuthenticated: !!token,
+      isAuthenticated,
     }}>
       {children}
     </AuthContext.Provider>
   );
-};
-
-export const useAuth = () => {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error('useAuth must be inside AuthProvider');
-  return ctx;
 };

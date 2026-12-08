@@ -1,10 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
-import { BookOpen, Bell, LogOut, Menu, X } from 'lucide-react';
+import { useAuth } from '../context/auth-context';
+import { BookOpen, Bell, LogOut, Menu, X, KeyRound } from 'lucide-react';
 import { notificationsApi } from '../api/services';
 import UserChatbot from '../pages/user/UserChatbot';
+import ChangePasswordModal from '../components/auth/ChangePasswordModal';
+import { Toast } from '../components/ui';
 
 interface NotificationItem {
   notificationId: number;
@@ -32,6 +34,8 @@ const UserLayout = ({ children }: { children: ReactNode }) => {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [notificationsUnavailable, setNotificationsUnavailable] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [passwordToast, setPasswordToast] = useState<string | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const fetchNotifications = async () => {
@@ -272,6 +276,16 @@ const UserLayout = ({ children }: { children: ReactNode }) => {
 
             <button
               type="button"
+              onClick={() => setChangePasswordOpen(true)}
+              aria-label="Đổi mật khẩu"
+              title="Đổi mật khẩu"
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:text-primary hover:bg-primary-light/60 transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              <KeyRound size={17} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => { logout(); navigate('/login'); }}
               aria-label="Đăng xuất"
               title="Đăng xuất"
@@ -308,6 +322,17 @@ const UserLayout = ({ children }: { children: ReactNode }) => {
                 {label}
               </NavLink>
             ))}
+            <button
+              type="button"
+              onClick={() => {
+                setMobileNavOpen(false);
+                setChangePasswordOpen(true);
+              }}
+              className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-700 hover:text-primary hover:bg-primary-light/60 transition-colors text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              <KeyRound size={16} aria-hidden="true" />
+              <span>Đổi mật khẩu</span>
+            </button>
           </nav>
         )}
       </header>
@@ -318,6 +343,23 @@ const UserLayout = ({ children }: { children: ReactNode }) => {
 
       {/* NHÚNG GIA SƯ AI VÀO MỌI TRANG CỦA USER */}
       <UserChatbot />
+
+      {passwordToast && (
+        <div className="fixed top-4 right-4 z-50 w-[calc(100vw-2rem)] sm:w-96">
+          <Toast
+            variant="success"
+            message={passwordToast}
+            duration={4000}
+            onClose={() => setPasswordToast(null)}
+          />
+        </div>
+      )}
+
+      <ChangePasswordModal
+        isOpen={changePasswordOpen}
+        onClose={() => setChangePasswordOpen(false)}
+        onSuccess={() => setPasswordToast('Đổi mật khẩu thành công!')}
+      />
     </div>
   );
 };

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/auth-context';
 import {
   BookOpen,
   LayoutDashboard,
@@ -13,7 +13,10 @@ import {
   PlusCircle,
   Menu,
   X,
+  KeyRound,
 } from 'lucide-react';
+import ChangePasswordModal from '../components/auth/ChangePasswordModal';
+import { Toast } from '../components/ui';
 
 const nav = [
   { to: '/admin/dashboard', icon: <LayoutDashboard size={17} aria-hidden="true" />, label: 'Tổng quan' },
@@ -27,6 +30,8 @@ const AdminLayout = ({ children }: { children: ReactNode }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [passwordToast, setPasswordToast] = useState<string | null>(null);
 
   const isEmbed = window.self !== window.top;
 
@@ -134,6 +139,18 @@ const AdminLayout = ({ children }: { children: ReactNode }) => {
             <button
               type="button"
               onClick={() => {
+                setSidebarOpen(false);
+                setChangePasswordOpen(true);
+              }}
+              aria-label="Đổi mật khẩu"
+              title="Đổi mật khẩu"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-emerald-100/90 hover:text-white hover:bg-white/10 transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+            >
+              <KeyRound size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 logout();
                 navigate('/login');
               }}
@@ -187,6 +204,23 @@ const AdminLayout = ({ children }: { children: ReactNode }) => {
           {children}
         </main>
       </div>
+
+      {passwordToast && (
+        <div className="fixed top-4 right-4 z-50 w-[calc(100vw-2rem)] sm:w-96">
+          <Toast
+            variant="success"
+            message={passwordToast}
+            duration={4000}
+            onClose={() => setPasswordToast(null)}
+          />
+        </div>
+      )}
+
+      <ChangePasswordModal
+        isOpen={changePasswordOpen}
+        onClose={() => setChangePasswordOpen(false)}
+        onSuccess={() => setPasswordToast('Đổi mật khẩu thành công!')}
+      />
     </div>
   );
 };

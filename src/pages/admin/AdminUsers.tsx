@@ -6,8 +6,9 @@ import {
   resolveAttemptMetrics,
   usersApi,
 } from '../../api/services';
-import { UserPlus, Search, Edit2, Trash2, Shield, User as UserIcon, Check, Eye, History, Clock, Award, AlertCircle, Loader2 } from 'lucide-react';
+import { UserPlus, Search, Edit2, Trash2, Shield, User as UserIcon, Check, Eye, History, Clock, Award, AlertCircle, Loader2, FileSpreadsheet } from 'lucide-react';
 import { Modal, ConfirmDialog, Toast, Badge } from '../../components/ui';
+import ExcelUserImportModal from '../../components/admin/ExcelUserImportModal';
 
 interface User {
   userId: number;
@@ -51,6 +52,7 @@ const AdminUsers: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [toast, setToast] = useState<{ message: string; variant: 'success' | 'error' | 'warning' | 'info' } | null>(null);
 
   const searchInputId = useId();
@@ -180,14 +182,24 @@ const AdminUsers: React.FC = () => {
             <h1 className="text-xl sm:text-2xl font-black text-slate-900">Quản lý người dùng</h1>
             <p className="text-sm text-slate-600 mt-1">Quản lý tài khoản, phân quyền và thông tin thí sinh.</p>
           </div>
-          <button
-            type="button"
-            onClick={openCreate}
-            className="w-full sm:w-auto flex items-center justify-center gap-2 bg-primary text-white px-5 py-2.5 rounded-xl text-sm font-bold hover:bg-primary-dark transition-colors shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-          >
-            <UserPlus size={18} aria-hidden="true" />
-            Thêm người dùng
-          </button>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={() => setShowImportModal(true)}
+              className="w-full sm:w-auto flex items-center justify-center gap-2 bg-surface-card border border-surface-border text-slate-800 px-4 py-2.5 rounded-xl text-sm font-bold hover:bg-surface-muted transition-colors shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              <FileSpreadsheet size={18} className="text-primary" aria-hidden="true" />
+              Import Excel
+            </button>
+            <button
+              type="button"
+              onClick={openCreate}
+              className="w-full sm:w-auto flex items-center justify-center gap-2 bg-primary text-white px-5 py-2.5 rounded-xl text-sm font-bold hover:bg-primary-dark transition-colors shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              <UserPlus size={18} aria-hidden="true" />
+              Thêm người dùng
+            </button>
+          </div>
         </div>
 
         {/* Toolbar */}
@@ -623,6 +635,21 @@ const AdminUsers: React.FC = () => {
           cancelLabel="Hủy"
           variant="danger"
           loading={deleting}
+        />
+
+        <ExcelUserImportModal
+          isOpen={showImportModal}
+          onClose={() => setShowImportModal(false)}
+          onSuccess={(result) => {
+            setToast({
+              message:
+                result.skippedDuplicates > 0
+                  ? `Đã tạo ${result.createdCount} học sinh (bỏ qua ${result.skippedDuplicates} dòng trùng).`
+                  : `Đã tạo thành công ${result.createdCount} học sinh từ file Excel.`,
+              variant: result.createdCount > 0 ? 'success' : 'warning',
+            });
+            void fetchUsers();
+          }}
         />
       </div>
     </AdminLayout>
