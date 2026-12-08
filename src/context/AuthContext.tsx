@@ -45,9 +45,26 @@ const isTokenExpired = (token: string | null): boolean => {
   return false;
 };
 
+const clearUserChatSessionStorage = () => {
+  try {
+    sessionStorage.removeItem('user_chat_messages');
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const key = sessionStorage.key(i);
+      if (key && key.startsWith('user_chat_messages_')) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach((key) => sessionStorage.removeItem(key));
+  } catch {
+    // Bỏ qua nếu sessionStorage không khả dụng
+  }
+};
+
 const clearPersistedAuth = () => {
   localStorage.removeItem('token');
   localStorage.removeItem('user');
+  clearUserChatSessionStorage();
 };
 
 const decodeParamValue = (raw: string | null): string | null => {
@@ -145,6 +162,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const login = async (username: string, password: string): Promise<User> => {
     const res = await authApi.login(username.trim(), password);
     const { token: nextToken, user: nextUser } = res.data as { token: string; user: User };
+    clearUserChatSessionStorage();
     localStorage.setItem('token', nextToken);
     localStorage.setItem('user', JSON.stringify(nextUser));
     setAuthState({ token: nextToken, user: nextUser });

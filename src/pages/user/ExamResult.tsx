@@ -16,6 +16,7 @@ import {
   Clock,
   ArrowLeft,
   AlertCircle,
+  Bot,
   RefreshCw,
 } from 'lucide-react';
 
@@ -341,6 +342,29 @@ const ExamResult: React.FC = () => {
                         {a.explanation}
                       </div>
                     )}
+                    <div className="mt-3 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const order = a.questionOrder ?? idx + 1;
+                          window.dispatchEvent(
+                            new CustomEvent('quizchat:open-tutor', {
+                              detail: {
+                                resultId: resultInfo.resultId ?? Number(resultId),
+                                questionOrder: order,
+                                questionId: a.questionId,
+                                prompt: `Giải thích chi tiết giúp mình câu số ${order} trong bài thi này.`,
+                                autoSend: true,
+                              },
+                            })
+                          );
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-primary/25 bg-primary-light/60 hover:bg-primary-light px-3 py-1.5 text-xs font-semibold text-primary-dark transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                      >
+                        <Bot size={14} aria-hidden="true" />
+                        Hỏi Gia sư AI về câu này
+                      </button>
+                    </div>
                   </article>
                 );
               })}

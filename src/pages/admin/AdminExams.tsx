@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import AdminLayout from '../../layouts/AdminLayout';
 import { examsApi, questionsApi, type AdminExamItem } from '../../api/services';
 import {
@@ -120,13 +121,16 @@ const QuestionImg = ({ url }: { url?: string | null }) => {
 };
 
 const AdminExams: React.FC = () => {
+  const [searchParams] = useSearchParams();
   const [exams, setExams] = useState<Exam[]>([]);
   const [questionCategories, setQuestionCategories] = useState<string[]>([]);
   const [examCategories, setExamCategories] = useState<string[]>([]);
 
   // Area & Filters (server-side)
   const [viewMode, setViewMode] = useState<'active' | 'archived'>('active');
-  const [activeTab, setActiveTab] = useState<'admin' | 'ai'>('admin');
+  const [activeTab, setActiveTab] = useState<'admin' | 'ai'>(() =>
+    searchParams.get('tab') === 'ai' ? 'ai' : 'admin'
+  );
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Draft' | 'Published'>('All');
