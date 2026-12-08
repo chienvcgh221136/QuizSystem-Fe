@@ -1,7 +1,28 @@
 import React, { useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import axios from 'axios';
+import { useAuth } from '../context/auth-context';
 import { BookOpen, Lock, User, AlertCircle, Eye, EyeOff } from 'lucide-react';
+
+const getLoginErrorMessage = (err: unknown): string => {
+  if (axios.isAxiosError(err)) {
+    if (!err.response) {
+      return 'Không thể kết nối tới máy chủ. Vui lòng kiểm tra mạng và thử lại.';
+    }
+    const status = err.response.status;
+    const serverMsg = (err.response.data as { message?: string } | undefined)?.message;
+    if (status === 429) {
+      return serverMsg || 'Bạn đã thử đăng nhập quá nhiều lần. Vui lòng thử lại sau ít phút.';
+    }
+    if (status >= 500) {
+      return 'Hệ thống đang gặp sự cố. Vui lòng thử lại sau.';
+    }
+    if (status === 400 || status === 401) {
+      return serverMsg || 'Sai tài khoản hoặc mật khẩu. Vui lòng thử lại.';
+    }
+  }
+  return 'Sai tài khoản hoặc mật khẩu. Vui lòng thử lại.';
+};
 
 const LoginPage: React.FC = () => {
   const [username, setUsername] = useState('');
@@ -47,12 +68,10 @@ const LoginPage: React.FC = () => {
     setError('');
     setLoading(true);
     try {
-      await login(username, password);
-      const stored = localStorage.getItem('user');
-      const user = stored ? JSON.parse(stored) : null;
-      navigate(user?.role === 'Admin' ? '/admin/dashboard' : '/user/dashboard');
-    } catch {
-      setError('Sai tài khoản hoặc mật khẩu. Vui lòng thử lại.');
+      const loggedInUser = await login(username.trim(), password);
+      navigate(loggedInUser.role === 'Admin' ? '/admin/dashboard' : '/user/dashboard', { replace: true });
+    } catch (err) {
+      setError(getLoginErrorMessage(err));
     } finally {
       setLoading(false);
     }

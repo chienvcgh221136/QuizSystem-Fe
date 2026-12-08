@@ -1,8 +1,16 @@
 import api from './client';
 
+export interface ChangePasswordPayload {
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+}
+
 export const authApi = {
   login: (username: string, password: string) =>
     api.post('/Auth/login', { username, password }),
+  changePassword: (data: ChangePasswordPayload) =>
+    api.post<{ message: string }>('/Auth/change-password', data),
 };
 
 export interface AdminExamsQueryParams {
@@ -81,6 +89,50 @@ export const examsApi = {
 };
 
 
+export interface UserExcelImportPreviewRow {
+  rowNumber: number;
+  status: 'valid' | 'invalid' | 'duplicate_in_file' | 'duplicate_in_db';
+  message: string;
+  duplicateRowNumber?: number | null;
+  username: string;
+  fullName: string;
+  email?: string | null;
+  role: string;
+  hasCustomPassword: boolean;
+  passwordSource: 'custom' | 'default' | string;
+}
+
+export interface UserExcelImportPreviewResponse {
+  headerError?: string | null;
+  totalRows: number;
+  validCount: number;
+  invalidCount: number;
+  duplicateInFileCount: number;
+  duplicateInDbCount: number;
+  rows: UserExcelImportPreviewRow[];
+}
+
+export interface UserExcelImportCreatedItem {
+  userId: number;
+  username: string;
+  fullName: string;
+  email?: string | null;
+  role: string;
+}
+
+export interface UserExcelImportSkippedItem {
+  rowNumber: number;
+  username: string;
+  reason: string;
+}
+
+export interface UserExcelImportCommitResponse {
+  createdCount: number;
+  skippedDuplicates: number;
+  createdUsers: UserExcelImportCreatedItem[];
+  skippedUsers: UserExcelImportSkippedItem[];
+}
+
 export const usersApi = {
   getAll: () => api.get('/Users'),
   getById: (id: number) => api.get(`/Users/${id}`),
@@ -88,6 +140,16 @@ export const usersApi = {
   update: (id: number, data: object) => api.put(`/Users/${id}`, data),
   delete: (id: number) => api.delete(`/Users/${id}`),
   getHistory: (id: number) => api.get(`/Users/${id}/history`),
+  downloadImportTemplate: () =>
+    api.get('/Users/import-template', { responseType: 'blob' }),
+  previewExcelImport: (formData: FormData) =>
+    api.post<UserExcelImportPreviewResponse>('/Users/import-excel/preview', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+  commitExcelImport: (formData: FormData) =>
+    api.post<UserExcelImportCommitResponse>('/Users/import-excel/commit', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }),
 };
 
 export interface ExcelImportPreviewRow {

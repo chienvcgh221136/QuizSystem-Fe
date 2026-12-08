@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { AuthProvider } from './context/AuthContext';
+import { useAuth } from './context/auth-context';
 import Login from './pages/Login';
 import UserDashboard from './pages/user/UserDashboard';
 import ExamTaking from './pages/user/ExamTaking';
@@ -14,22 +15,32 @@ import AdminChatbot from './pages/admin/AdminChatbot';
 import AllExams from './pages/user/AllExams';
 import WrongQuestions from './pages/user/WrongQuestions';
 
+const getDefaultRouteForRole = (role?: string) =>
+  role === 'Admin' ? '/admin/dashboard' : '/user/dashboard';
+
 const FallbackRoute = () => {
-  const { user } = useAuth();
-  if (user?.role === 'Admin') return <Navigate to="/admin/dashboard" replace />;
-  if (user?.role === 'User') return <Navigate to="/user/dashboard" replace />;
+  const { user, isAuthenticated } = useAuth();
+  if (isAuthenticated && user) {
+    return <Navigate to={getDefaultRouteForRole(user.role)} replace />;
+  }
   return <Navigate to="/login" replace />;
 };
 
+const PublicOnlyRoute = ({ children }: { children: React.ReactNode }) => {
+  const { user, isAuthenticated } = useAuth();
+  if (isAuthenticated && user) {
+    return <Navigate to={getDefaultRouteForRole(user.role)} replace />;
+  }
+  return <>{children}</>;
+};
+
 const PrivateRoute = ({ children, roles }: { children: React.ReactNode, roles?: string[] }) => {
-  const { user } = useAuth();
+  const { user, isAuthenticated } = useAuth();
 
-  const urlParams = new URLSearchParams(window.location.search);
-  const hasUrlToken = urlParams.get('token');
-
-  if (!user && hasUrlToken) return null;
-  if (!user) return <Navigate to="/login" replace />;
-  if (roles && !roles.includes(user.role)) return <Navigate to="/login" replace />;
+  if (!isAuthenticated || !user) return <Navigate to="/login" replace />;
+  if (roles && !roles.includes(user.role)) {
+    return <Navigate to={getDefaultRouteForRole(user.role)} replace />;
+  }
   return <>{children}</>;
 };
 
@@ -38,8 +49,8 @@ const App: React.FC = () => {
     <BrowserRouter>
       <AuthProvider>
         <Routes>
-          <Route path="/" element={<Navigate to="/login" replace />} />
-          <Route path="/login" element={<Login />} />
+          <Route path="/" element={<FallbackRoute />} />
+          <Route path="/login" element={<PublicOnlyRoute><Login /></PublicOnlyRoute>} />
 
           <Route path="/user/dashboard" element={<PrivateRoute roles={['User', 'Admin']}><UserDashboard /></PrivateRoute>} />
           <Route path="/user/exam/:resultId/:examId" element={<PrivateRoute roles={['User', 'Admin']}><ExamTaking /></PrivateRoute>} />
