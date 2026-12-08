@@ -66,6 +66,7 @@ export const examsApi = {
   getFull: (id: number) => api.get(`/Exams/${id}/full`),
   create: (data: object) => api.post('/Exams', data),
   createFull: (data: object) => api.post('/Exams/full', data),
+  updateFull: (id: number, data: object) => api.put(`/Exams/${id}/full`, data),
   update: (id: number, data: object) => api.put(`/Exams/${id}`, data),
   approve: (id: number) => api.post(`/Exams/${id}/approve`),
   archive: (id: number) => api.post(`/Exams/${id}/archive`),
@@ -330,16 +331,169 @@ export const examResultsApi = {
     api.post<AskWrongQuestionAiResponse>(`/ExamResults/wrong-questions/${questionId}/ask-ai`),
 };
 
+export interface TutorRequestPayload {
+  message: string;
+  resultId?: number;
+  questionOrder?: number;
+  questionId?: number;
+}
+
+export interface TutorHistoryItem {
+  role: 'user' | 'ai';
+  text: string;
+  sentAt?: string;
+}
+
+export class TutorStreamError extends Error {
+  status?: number;
+  code?: string;
+
+  constructor(message: string, status?: number, code?: string) {
+    super(message);
+    this.name = 'TutorStreamError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 export const chatbotApi = {
-  chat: (message: string, fileContent?: string, fileName?: string, imageUrls?: string[]) =>
-    api.post('/Chatbot/ask', { message, fileContent, fileName, imageUrls }),
-  tutor: (message: string) =>
-    api.post('/Chatbot/tutor', { message }),
+  chat: (
+    message: string,
+    fileContent?: string,
+    fileName?: string,
+    imageUrls?: string[],
+    imageMap?: Record<string, string>
+  ) =>
+    api.post(
+      '/Chatbot/ask',
+      { message, fileContent, fileName, imageUrls, imageMap },
+      { timeout: 120000 }
+    ),
+  tutor: (payload: string | TutorRequestPayload) =>
+    api.post(
+      '/Chatbot/tutor',
+      typeof payload === 'string' ? { message: payload } : payload,
+      { timeout: 120000 }
+    ),
+  getTutorHistory: () =>
+    api.get<{ messages: TutorHistoryItem[] }>('/Chatbot/tutor/history'),
+  streamTutor: async (
+    payload: TutorRequestPayload,
+    onDelta: (chunk: string) => void,
+    signal?: AbortSignal
+  ): Promise<string> => {
+    const baseURL = (api.defaults.baseURL || 'http://localhost:5288/api').replace(/\/$/, '');
+    const token = localStorage.getItem('token');
+    const timeoutController = new AbortController();
+    const timeoutId = window.setTimeout(() => timeoutController.abort(), 120000);
+
+    const onExternalAbort = () => timeoutController.abort();
+    if (signal) {
+      if (signal.aborted) timeoutController.abort();
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+
+    try {
+      const response = await fetch(`${baseURL}/Chatbot/tutor/stream`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+        signal: timeoutController.signal,
+      });
+
+      if (response.status === 401) {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+        if (window.location.pathname !== '/login') {
+          window.location.href = '/login';
+        }
+        throw new TutorStreamError('Phiên đăng nhập đã hết hạn.', 401, 'UNAUTHORIZED');
+      }
+
+      if (!response.ok) {
+        let serverMsg = '';
+        let serverCode: string | undefined;
+        try {
+          const errJson = (await response.json()) as { message?: string; code?: string };
+          if (typeof errJson?.message === 'string') serverMsg = errJson.message;
+          if (typeof errJson?.code === 'string') serverCode = errJson.code;
+        } catch {
+          // Bỏ qua nếu response không phải JSON
+        }
+        throw new TutorStreamError(
+          serverMsg || `Lỗi máy chủ (${response.status}).`,
+          response.status,
+          serverCode
+        );
+      }
+
+      if (!response.body) {
+        throw new TutorStreamError('Trình duyệt không hỗ trợ đọc luồng phản hồi.');
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let fullText = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const blocks = buffer.split(/\r?\n\r?\n/);
+        buffer = blocks.pop() ?? '';
+
+        for (const block of blocks) {
+          const lines = block.split(/\r?\n/);
+          for (const line of lines) {
+            if (!line.startsWith('data:')) continue;
+            const jsonStr = line.slice(5).trim();
+            if (!jsonStr) continue;
+            try {
+              const evt = JSON.parse(jsonStr) as {
+                type?: string;
+                content?: string;
+                message?: string;
+                code?: string;
+              };
+              if (evt.type === 'delta' && typeof evt.content === 'string') {
+                fullText += evt.content;
+                onDelta(evt.content);
+              } else if (evt.type === 'done' && typeof evt.message === 'string' && !fullText) {
+                fullText = evt.message;
+              } else if (evt.type === 'error') {
+                throw new TutorStreamError(
+                  evt.message || 'Dịch vụ Gia sư AI tạm thời gián đoạn.',
+                  503,
+                  evt.code
+                );
+              }
+            } catch (parseErr) {
+              if (parseErr instanceof TutorStreamError) throw parseErr;
+            }
+          }
+        }
+      }
+
+      return fullText;
+    } finally {
+      window.clearTimeout(timeoutId);
+      if (signal) {
+        signal.removeEventListener('abort', onExternalAbort);
+      }
+    }
+  },
   uploadFile: (formData: FormData) =>
     api.post('/Chatbot/upload-file', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120000,
     }),
-  clearHistory: () => api.delete('/Chatbot/history'),
+  clearHistory: (scope?: 'tutor' | 'admin') =>
+    api.delete('/Chatbot/history', scope ? { params: { scope } } : undefined),
 };
 
 export const adminApi = {

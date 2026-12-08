@@ -1,27 +1,38 @@
 import React, { useId, useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AdminLayout from '../../layouts/AdminLayout';
-import { chatbotApi, examsApi } from '../../api/services';
-import { Send, Bot, User, Pencil, Upload, Settings, History as HistoryIcon, Paperclip, X, FileText, Lightbulb } from 'lucide-react';
+import { chatbotApi, examsApi, questionsApi } from '../../api/services';
+import { useAuth } from '../../context/auth-context';
+import { Send, Bot, User, Settings, History as HistoryIcon, Paperclip, X, FileText, Lightbulb, Sparkles, RotateCcw, SlidersHorizontal, Save, CheckCircle2, ExternalLink, Loader2, Plus } from 'lucide-react';
 import { stripCreatedByAI } from '../../utils/strings';
 import { getImageUrl } from '../../utils/imageUrl';
-import { Modal, Toast } from '../../components/ui';
+import { ConfirmDialog, Modal, Toast } from '../../components/ui';
 import './AdminChatbot.css';
 
+const FIXED_TOTAL_SCORE = 10;
+const MIN_TIME_LIMIT = 15;
+const MAX_TIME_LIMIT = 120;
+const MIN_QUESTION_COUNT = 10;
+const MAX_QUESTION_COUNT = 100;
+
 interface QuestionDraft {
-  id: number;
+  id?: number;
   text: string;
   type: string;
+  level?: string;
   options?: string[];
   answer?: string;
+  imageUrl?: string | null;
 }
 
 interface DraftExam {
   examId: number;
+  dbExamId?: number | null;
   title: string;
   description?: string;
   category?: string;
   level?: string;
+  levelDistribution?: Record<string, number>;
   status?: string;
   timeLimit?: number;
   totalScore?: number;
@@ -40,6 +51,8 @@ interface Msg {
 interface ChatbotResponseDraft {
   intent?: string;
   hasDraft?: boolean;
+  createdByAI?: boolean;
+  status?: string;
   message?: string;
   response?: string;
   warning?: string | null;
@@ -48,8 +61,10 @@ interface ChatbotResponseDraft {
   questionCountAdjusted?: boolean;
   examId?: number;
   title?: string;
+  description?: string;
   category?: string;
   level?: string;
+  levelDistribution?: Record<string, number>;
   timeLimit?: number;
   totalScore?: number;
   questions?: QuestionDraft[];
@@ -57,9 +72,12 @@ interface ChatbotResponseDraft {
 
 interface AttachedFile {
   name: string;
+  file?: File;
   content: string;
   charCount: number;
   imageUrls?: string[];  // Ảnh upload lên Cloudinary
+  imageMap?: Record<string, string>;
+  isLikelyScanned?: boolean;
 }
 
 const repairTruncatedJson = (json: string) => {
@@ -138,7 +156,7 @@ const tryParseChatbotJson = (rawText: string) => {
   }
 };
 
-const buildFriendlyDraftMessage = (parsed: any) => {
+const buildFriendlyDraftMessage = (parsed: ChatbotResponseDraft) => {
   const title = typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim() : 'đề thi mới';
   const category = typeof parsed?.category === 'string' && parsed.category.trim() ? parsed.category.trim() : '';
   const count = typeof parsed?.questionCountActual === 'number'
@@ -208,8 +226,8 @@ const normalizeAssistantText = (text: unknown) => {
 
 const isDraftQuestionList = (value: unknown): value is QuestionDraft[] => Array.isArray(value) && value.length > 0;
 
-const buildDraftFromResponse = (data: any) => {
-  const responseLike: ChatbotResponseDraft = data ?? {};
+const buildDraftFromResponse = (data: unknown) => {
+  const responseLike: ChatbotResponseDraft = (data && typeof data === 'object' ? data : {}) as ChatbotResponseDraft;
   const parsedMessage = typeof responseLike.message === 'string' ? tryParseChatbotJson(responseLike.message) : null;
   const parsedResponse = typeof responseLike.response === 'string' ? tryParseChatbotJson(responseLike.response) : null;
   const parsed = parsedMessage || parsedResponse || responseLike;
@@ -218,9 +236,13 @@ const buildDraftFromResponse = (data: any) => {
 
   return {
     hasDraft,
+    createdByAI: responseLike.createdByAI ?? true,
+    status: responseLike.status,
     title: parsed.title || responseLike.title,
+    description: parsed.description || responseLike.description,
     category: parsed.category || responseLike.category,
     level: parsed.level || responseLike.level,
+    levelDistribution: parsed.levelDistribution || responseLike.levelDistribution,
     timeLimit: parsed.timeLimit || responseLike.timeLimit,
     totalScore: parsed.totalScore || responseLike.totalScore,
     examId: parsed.examId || responseLike.examId,
@@ -232,157 +254,377 @@ const buildDraftFromResponse = (data: any) => {
   };
 };
 
-const mergeQuestionLists = (current: QuestionDraft[], newQs: QuestionDraft[]) => {
-  return [...current, ...newQs];
+const computeLevelCounts = (questions?: QuestionDraft[], fallbackLevel = 'Trung cấp') => {
+  const counts: Record<string, number> = { 'Sơ cấp': 0, 'Trung cấp': 0, 'Cao cấp': 0 };
+  (questions ?? []).forEach(q => {
+    const lvl = q.level && q.level in counts ? q.level : (fallbackLevel in counts ? fallbackLevel : 'Trung cấp');
+    counts[lvl] = (counts[lvl] || 0) + 1;
+  });
+  return counts;
+};
+
+const getLevelBadgeClass = (level?: string) => {
+  if (level === 'Sơ cấp') return 'text-blue-700 bg-blue-50 border-blue-200';
+  if (level === 'Cao cấp') return 'text-amber-700 bg-amber-50 border-amber-200';
+  return 'text-primary-dark bg-primary-light border-primary/20';
+};
+
+const getApiErrorMessage = (err: unknown, fallback: string): string => {
+  const axiosErr = err as { response?: { data?: { message?: string; title?: string; error?: string } } };
+  const msg = axiosErr?.response?.data?.message || axiosErr?.response?.data?.title || axiosErr?.response?.data?.error;
+  return typeof msg === 'string' && msg.trim() ? msg.trim() : fallback;
+};
+
+const INITIAL_AI_GREETING: Msg = {
+  role: 'ai',
+  text: 'Xin chào! Tôi đã sẵn sàng giúp bạn chọn lọc và soạn bản thảo đề thi. Hôm nay bạn muốn tạo đề cho chủ đề nào?',
 };
 
 const AdminChatbot: React.FC = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const userStorageSuffix = (user?.username || 'admin').toLowerCase();
+  const messagesStorageKey = `quiz_chat_messages_${userStorageSuffix}`;
+  const draftStorageKey = `quiz_draft_exam_${userStorageSuffix}`;
+
   const chatInputId = useId();
   const settingTitleId = useId();
+  const settingDescId = useId();
   const settingCategoryId = useId();
   const settingLevelId = useId();
   const settingTimeId = useId();
   const settingScoreId = useId();
+  const categoryListId = useId();
 
- // Khôi phục tin nhắn từ sessionStorage (nếu có)
+  // Khôi phục tin nhắn theo từng tài khoản Admin
   const [messages, setMessages] = useState<Msg[]>(() => {
-    const saved = sessionStorage.getItem('quiz_chat_messages');
+    const saved = sessionStorage.getItem(messagesStorageKey);
     if (saved) {
       try { return JSON.parse(saved); } catch (e) { console.error(e); }
     }
-    return [{ role: 'ai', text: "Xin chào! Tôi đã sẵn sàng hỗ trợ bạn soạn thảo đề thi. Hôm nay chúng ta sẽ xây dựng bộ đề thuộc chủ đề nào?" }];
+    return [INITIAL_AI_GREETING];
   });
 
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [attachedFile, setAttachedFile] = useState<AttachedFile | null>(null);
-  const [uploadingFile, setUploadingFile] = useState(false);
+  const [visionParsing, setVisionParsing] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [clearingHistory, setClearingHistory] = useState(false);
+  const [knownCategories, setKnownCategories] = useState<string[]>([]);
+  const [showLevelBuilder, setShowLevelBuilder] = useState(false);
+  const [levelMix, setLevelMix] = useState({
+    category: '',
+    easy: 4,
+    medium: 4,
+    hard: 2,
+  });
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const progressTimerRef = useRef<number | null>(null);
 
-  // Track whether the current draftExam has been persisted to DB (has a real DB examId)
-  // We use a separate ref so we can distinguish fake random IDs from real DB IDs
-  const [dbExamId, setDbExamId] = useState<number | null>(null);
+  useEffect(() => {
+    let active = true;
+    questionsApi.getCategories()
+      .then(res => {
+        if (!active || !Array.isArray(res.data)) return;
+        const cats = (res.data as string[]).filter(c => Boolean(c && c.trim()));
+        setKnownCategories(cats);
+        if (cats.length > 0) {
+          setLevelMix(prev => (prev.category ? prev : { ...prev, category: cats[0] }));
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
 
-  // Khôi phục bản thảo đề thi từ sessionStorage (nếu có)
+  // Khôi phục bản thảo đề thi từ sessionStorage (kèm dbExamId để F5 không bị mất)
   const [draftExam, setDraftExam] = useState<DraftExam | null>(() => {
-    const saved = sessionStorage.getItem('quiz_draft_exam');
+    const saved = sessionStorage.getItem(draftStorageKey);
     if (saved) {
       try { return JSON.parse(saved); } catch (e) { console.error(e); }
     }
     return null;
   });
-  const [publishing, setPublishing] = useState(false);
+  const [dbExamId, setDbExamId] = useState<number | null>(() => {
+    const saved = sessionStorage.getItem(draftStorageKey);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved) as DraftExam | null;
+        return parsed?.dbExamId ?? null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  });
+  const [savingAction, setSavingAction] = useState<'draft' | 'publish' | null>(null);
+  const publishing = savingAction !== null;
+  const [showPublishConfirm, setShowPublishConfirm] = useState(false);
   const [highlightDraft, setHighlightDraft] = useState(false);
   const [toast, setToast] = useState<{message: string, type: 'success' | 'error' | 'info'} | null>(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [settingsForm, setSettingsForm] = useState({
     title: '',
+    description: '',
     category: '',
     level: 'Trung cấp',
     timeLimit: 30,
-    totalScore: 10,
+    totalScore: FIXED_TOTAL_SCORE,
   });
 
   const showToast = (message: string, type: 'success' | 'error' | 'info' = 'info') => {
     setToast({ message, type });
-    setTimeout(() => setToast(null), 4000);
+    setTimeout(() => setToast(null), 5000);
   };
+
+  const clearProgressTimer = () => {
+    if (progressTimerRef.current !== null) {
+      window.clearInterval(progressTimerRef.current);
+      progressTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => clearProgressTimer();
+  }, []);
 
   const openSettingsModal = () => {
     if (!draftExam) return;
     setSettingsForm({
       title: draftExam.title || '',
+      description: draftExam.description || '',
       category: draftExam.category || 'Chung',
       level: draftExam.level || 'Trung cấp',
-      timeLimit: draftExam.timeLimit || 30,
-      totalScore: draftExam.totalScore || 10,
+      timeLimit: Math.min(MAX_TIME_LIMIT, Math.max(MIN_TIME_LIMIT, draftExam.timeLimit || 30)),
+      totalScore: FIXED_TOTAL_SCORE,
     });
     setShowSettingsModal(true);
   };
 
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draftExam || dbExamId) {
+    if (!draftExam || draftExam.status === 'Published') {
       setShowSettingsModal(false);
+      return;
+    }
+    const nextTitle = settingsForm.title.trim();
+    const nextCategory = settingsForm.category.trim();
+    const nextTime = Math.round(Number(settingsForm.timeLimit));
+    if (!nextTitle) {
+      showToast('Tên đề thi không được để trống.', 'error');
+      return;
+    }
+    if (nextTitle.length > 255) {
+      showToast('Tên đề thi không được vượt quá 255 ký tự.', 'error');
+      return;
+    }
+    if (!nextCategory) {
+      showToast('Danh mục không được để trống.', 'error');
+      return;
+    }
+    if (nextCategory.length > 50) {
+      showToast('Danh mục không được vượt quá 50 ký tự.', 'error');
+      return;
+    }
+    if (!Number.isInteger(nextTime) || nextTime < MIN_TIME_LIMIT || nextTime > MAX_TIME_LIMIT) {
+      showToast(`Thời gian làm bài phải từ ${MIN_TIME_LIMIT} đến ${MAX_TIME_LIMIT} phút.`, 'error');
       return;
     }
     setDraftExam(prev =>
       prev
         ? {
             ...prev,
-            title: settingsForm.title.trim() || prev.title,
-            category: settingsForm.category.trim() || 'Chung',
+            title: nextTitle,
+            description: settingsForm.description.trim() || undefined,
+            category: nextCategory,
             level: settingsForm.level || 'Trung cấp',
-            timeLimit: Math.max(1, Number(settingsForm.timeLimit) || 30),
-            totalScore: Math.max(1, Number(settingsForm.totalScore) || 10),
+            timeLimit: nextTime,
+            totalScore: FIXED_TOTAL_SCORE,
           }
         : null
     );
     setShowSettingsModal(false);
-    showToast('Đã cập nhật cấu hình bản thảo đề thi.', 'success');
+    showToast(
+      dbExamId
+        ? 'Đã cập nhật cấu hình bản thảo. Bấm "Cập nhật nháp" hoặc "Xuất bản" để lưu lên hệ thống.'
+        : 'Đã cập nhật cấu hình bản thảo đề thi.',
+      'success'
+    );
   };
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const draftRef = useRef<HTMLDivElement>(null);
-// Tự động lưu lịch sử chat mỗi khi có tin nhắn mới
-  useEffect(() => {
-    sessionStorage.setItem('quiz_chat_messages', JSON.stringify(messages));
-  }, [messages]);
 
-  // Tự động lưu đề thi nháp mỗi khi AI cập nhật
+  // Tự động lưu lịch sử chat theo user
+  useEffect(() => {
+    sessionStorage.setItem(messagesStorageKey, JSON.stringify(messages));
+  }, [messages, messagesStorageKey]);
+
+  // Tự động lưu đề thi nháp (gắn kèm dbExamId) theo user
   useEffect(() => {
     if (draftExam) {
-      sessionStorage.setItem('quiz_draft_exam', JSON.stringify(draftExam));
+      sessionStorage.setItem(draftStorageKey, JSON.stringify({ ...draftExam, dbExamId }));
     } else {
-      sessionStorage.removeItem('quiz_draft_exam');
+      sessionStorage.removeItem(draftStorageKey);
     }
-  }, [draftExam]);
+  }, [draftExam, dbExamId, draftStorageKey]);
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-
-  const handleFileUpload = async (file: File) => {
-    const ext = file.name.split('.').pop()?.toLowerCase();
-    if (ext !== 'pdf' && ext !== 'docx') {
-      showToast(`Chỉ chấp nhận tệp định dạng .pdf hoặc .docx. Tệp "${file.name}" không được hỗ trợ.`, 'error');
+  const animateDraftQuestions = (
+    nextDraftMeta: Omit<DraftExam, 'progress' | 'questions'>,
+    totalQuestions: QuestionDraft[]
+  ) => {
+    clearProgressTimer();
+    if (totalQuestions.length === 0) {
+      setDraftExam({ ...nextDraftMeta, progress: 100, questions: [] });
       return;
     }
-    setUploadingFile(true);
+
+    let p = 0;
+    setDraftExam({
+      ...nextDraftMeta,
+      progress: 0,
+      questions: [],
+    });
+
+    progressTimerRef.current = window.setInterval(() => {
+      p += 20;
+      const showCount = Math.max(1, Math.floor((p / 100) * totalQuestions.length));
+      setDraftExam(prev => {
+        if (!prev) return null;
+        return {
+          ...prev,
+          progress: Math.min(100, p),
+          questions: totalQuestions.slice(0, p >= 100 ? totalQuestions.length : showCount),
+        };
+      });
+      if (p >= 100) {
+        clearProgressTimer();
+        setHighlightDraft(true);
+        window.setTimeout(() => setHighlightDraft(false), 1800);
+      }
+    }, 50);
+  };
+
+  const handleFileUpload = async () => {
+    setIsDragging(false);
+    setAttachedFile(null);
+    showToast('Tính năng đính kèm tệp đang tạm ngưng. Hệ thống yêu cầu 100% câu hỏi phải nằm trong Ngân hàng câu hỏi.', 'info');
+  };
+
+  const handleExtractWithVision = async () => {
+    if (!attachedFile?.file || visionParsing || sending) return;
+    setVisionParsing(true);
+    const fileName = attachedFile.name;
+    const fd = new FormData();
+    fd.append('file', attachedFile.file);
+
+    setMessages(prev => [
+      ...prev,
+      { role: 'user', text: 'Trích xuất đề thi trực tiếp bằng Vision AI từ tệp đính kèm.', attachedFileName: fileName },
+    ]);
+
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const res = await chatbotApi.uploadFile(fd);
-      const imgs: string[] = res.data.imageUrls ?? [];
-      setAttachedFile({ name: res.data.fileName, content: res.data.text, charCount: res.data.charCount, imageUrls: imgs });
-      const imgMsg = imgs.length > 0 ? ` + ${imgs.length} hình ảnh` : '';
-      showToast(`Đã đính kèm tài liệu "${res.data.fileName}" (${Math.round(res.data.charCount / 1000)}K ký tự${imgMsg}).`, 'success');
+      const res = await examsApi.parseVisionSmart(fd);
+      const rawQuestions: Array<{ text?: string; Text?: string; options?: string[]; Options?: string[]; answer?: string; Answer?: string; imageUrl?: string | null; ImageUrl?: string | null }> =
+        res.data?.questions ?? [];
+
+      const normalizedQuestions: QuestionDraft[] = rawQuestions
+        .map(q => ({
+          text: (q.text ?? q.Text ?? '').trim(),
+          type: 'Multiple Choice',
+          options: q.options ?? q.Options ?? [],
+          answer: (q.answer ?? q.Answer ?? 'A').trim() || 'A',
+          imageUrl: q.imageUrl ?? q.ImageUrl ?? null,
+        }))
+        .filter(q => q.text.length > 0);
+
+      if (normalizedQuestions.length === 0) {
+        showToast('Vision AI không tìm thấy câu hỏi trắc nghiệm nào trong tệp.', 'error');
+        return;
+      }
+
+      setAttachedFile(null);
+      setDbExamId(null);
+
+      const baseTitle = fileName.replace(/\.(pdf|docx)$/i, '').trim() || 'Đề thi từ tài liệu';
+      const suggestedTime = Math.min(MAX_TIME_LIMIT, Math.max(MIN_TIME_LIMIT, normalizedQuestions.length * 2));
+
+      setMessages(prev => [
+        ...prev,
+        {
+          role: 'ai',
+          text: `Đã trích xuất xong ${normalizedQuestions.length} câu hỏi từ "${fileName}" bằng Vision AI. Bạn có thể kiểm tra bản thảo bên phải, chỉnh cấu hình hoặc Lưu nháp / Xuất bản.`,
+          hasDraft: true,
+        },
+      ]);
+
+      animateDraftQuestions(
+        {
+          examId: Math.floor(Math.random() * 9000) + 1000,
+          dbExamId: null,
+          title: baseTitle,
+          category: 'Chung',
+          level: 'Trung cấp',
+          status: 'Nháp',
+          timeLimit: suggestedTime,
+          totalScore: FIXED_TOTAL_SCORE,
+          createdByAI: true,
+        },
+        normalizedQuestions
+      );
     } catch (err: unknown) {
-      const errorMsg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Không thể đọc tệp. Vui lòng thử lại.';
-      showToast(errorMsg, 'error');
+      showToast(getApiErrorMessage(err, 'Vision AI không thể trích xuất đề thi từ tệp này.'), 'error');
     } finally {
-      setUploadingFile(false);
+      setVisionParsing(false);
     }
   };
 
-  const handleSend = async () => {
-    if (!input.trim() || sending) return;
-    const userMsg = input.trim();
+  const handleClearHistory = async () => {
+    setClearingHistory(true);
+    try {
+      await chatbotApi.clearHistory();
+    } catch (err) {
+      console.error(err);
+    } finally {
+      clearProgressTimer();
+      sessionStorage.removeItem(messagesStorageKey);
+      sessionStorage.removeItem(draftStorageKey);
+      setMessages([INITIAL_AI_GREETING]);
+      setDraftExam(null);
+      setDbExamId(null);
+      setAttachedFile(null);
+      setShowClearConfirm(false);
+      setClearingHistory(false);
+      showToast('Đã bắt đầu cuộc trò chuyện mới.', 'success');
+    }
+  };
+
+  const sendChatMessage = async (rawMessage: string) => {
+    if (!rawMessage.trim() || sending || visionParsing) return;
+    const userMsg = rawMessage.trim();
     const lowerUserMsg = userMsg.toLowerCase();
-    const isAddQuestionsRequest = lowerUserMsg.includes('thêm câu hỏi') || lowerUserMsg.includes('bổ sung') || lowerUserMsg.includes('tạo thêm');
-    
+    const isAddQuestionsRequest = lowerUserMsg.includes('thêm câu') || lowerUserMsg.includes('bổ sung') || lowerUserMsg.includes('tạo thêm') || lowerUserMsg.includes('tăng lên') || lowerUserMsg.includes('nâng lên');
+
     setInput('');
     setMessages(prev => [...prev, { role: 'user', text: userMsg, attachedFileName: attachedFile?.name }]);
     setSending(true);
 
     try {
-      const res = await chatbotApi.chat(userMsg, attachedFile?.content, attachedFile?.name, attachedFile?.imageUrls);
-      // Clear attached file after sending
+      const res = await chatbotApi.chat(
+        userMsg,
+        attachedFile?.content,
+        attachedFile?.name,
+        attachedFile?.imageUrls,
+        attachedFile?.imageMap
+      );
       setAttachedFile(null);
       const data = res.data;
-      
+
       const draftData = buildDraftFromResponse(data);
       const aiText = normalizeAssistantText(data.message ?? data.response ?? data);
 
@@ -393,57 +635,71 @@ const AdminChatbot: React.FC = () => {
       }
 
       if (draftData.hasDraft && draftData.questions) {
-        const currentQuestions = Array.isArray(draftExam?.questions) ? draftExam.questions : [];
-        const totalQuestions = isAddQuestionsRequest && currentQuestions.length > 0
-          ? mergeQuestionLists(currentQuestions, draftData.questions)
-          : draftData.questions;
-        const isModification = isAddQuestionsRequest || lowerUserMsg.includes('sửa') || lowerUserMsg.includes('thay đổi') || lowerUserMsg.includes('đổi');
-        
-        // Nếu đây là yêu cầu tạo đề mới hoàn toàn (không phải sửa/thêm câu hỏi),
-        // reset dbExamId để khi lưu sẽ tạo thành 1 record mới trong DB.
-        if (!isModification) {
+        // Backend luôn trả về danh sách câu hỏi đầy đủ đã patch/append
+        const totalQuestions = draftData.questions;
+        const isModification =
+          isAddQuestionsRequest ||
+          lowerUserMsg.includes('sửa') ||
+          lowerUserMsg.includes('thay đổi') ||
+          lowerUserMsg.includes('đổi câu') ||
+          lowerUserMsg.includes('đổi độ khó');
+
+        let nextDbId: number | null = dbExamId;
+        if (typeof draftData.examId === 'number' && draftData.examId > 0) {
+          nextDbId = draftData.examId;
+          setDbExamId(nextDbId);
+        } else if (!isModification) {
+          nextDbId = null;
           setDbExamId(null);
         }
 
-        let p = 0;
-        setDraftExam({
-          examId: draftData.examId || Math.floor(Math.random() * 9000) + 1000,
-          title: draftData.title || 'Đề thi mới tạo bởi AI',
-          category: draftData.category || 'Chung',
-          level: draftData.level || 'Trung cấp',
-          status: 'Nháp',
-          timeLimit: draftData.timeLimit || 30,
-          totalScore: draftData.totalScore || 10,
-          progress: 0,
-          questions: []
-        });
+        const clampedTime = Math.min(MAX_TIME_LIMIT, Math.max(MIN_TIME_LIMIT, Number(draftData.timeLimit) || 30));
 
-        const interval = setInterval(() => {
-          p += 10;
-          setDraftExam(prev => {
-            if (!prev) return null;
-            const showCount = Math.floor((p / 100) * totalQuestions.length);
-            return {
-              ...prev,
-              progress: p,
-              questions: totalQuestions.slice(0, showCount)
-            };
-          });
-          if (p >= 100) {
-            clearInterval(interval);
-            setHighlightDraft(true);
-            setTimeout(() => setHighlightDraft(false), 2000);
-          }
-        }, 100);
+        animateDraftQuestions(
+          {
+            examId: nextDbId || Math.floor(Math.random() * 9000) + 1000,
+            dbExamId: nextDbId,
+            title: draftData.title || 'Đề thi mới tạo bởi AI',
+            description: draftData.description,
+            category: draftData.category || 'Chung',
+            level: draftData.level || 'Trung cấp',
+            levelDistribution: draftData.levelDistribution || computeLevelCounts(totalQuestions, draftData.level || 'Trung cấp'),
+            status: nextDbId ? (draftData.status || 'Draft') : 'Nháp',
+            timeLimit: clampedTime,
+            totalScore: FIXED_TOTAL_SCORE,
+            createdByAI: draftData.createdByAI ?? true,
+          },
+          totalQuestions
+        );
       }
-    } catch (err) {
+    } catch (err: unknown) {
       console.error(err);
-      showToast('Đã xảy ra lỗi khi kết nối AI. Vui lòng thử lại bằng tiếng Việt hoặc rút gọn yêu cầu.', 'error');
+      showToast(
+        getApiErrorMessage(err, 'Đã xảy ra lỗi khi kết nối AI. Vui lòng thử lại hoặc rút gọn yêu cầu.'),
+        'error'
+      );
     } finally {
       setSending(false);
     }
   };
 
+  const handleSend = () => void sendChatMessage(input);
+
+  const levelMixTotal = Math.max(0, levelMix.easy) + Math.max(0, levelMix.medium) + Math.max(0, levelMix.hard);
+  const handleSendLevelMix = () => {
+    if (levelMixTotal < MIN_QUESTION_COUNT || levelMixTotal > MAX_QUESTION_COUNT) {
+      showToast(`Tổng số câu phải từ ${MIN_QUESTION_COUNT} đến ${MAX_QUESTION_COUNT} câu (hiện là ${levelMixTotal} câu).`, 'error');
+      return;
+    }
+    const parts: string[] = [];
+    if (levelMix.easy > 0) parts.push(`${levelMix.easy} câu sơ cấp`);
+    if (levelMix.medium > 0) parts.push(`${levelMix.medium} câu trung cấp`);
+    if (levelMix.hard > 0) parts.push(`${levelMix.hard} câu cao cấp`);
+    const topic = levelMix.category.trim() || knownCategories[0] || 'C#';
+    const prompt = `Tạo đề ${topic} gồm ${parts.join(', ')}`;
+    setShowLevelBuilder(false);
+    void sendChatMessage(prompt);
+  };
 
   const handleViewDraft = () => {
     draftRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -451,112 +707,147 @@ const AdminChatbot: React.FC = () => {
     setTimeout(() => setHighlightDraft(false), 2000);
   };
 
-  const handleEdit = () => {
-    navigate('/admin/exams');
+  const handleOpenInExamManager = () => {
+    navigate('/admin/exams?tab=ai');
   };
+
+  const handleStartNewDraft = () => {
+    clearProgressTimer();
+    setDraftExam(null);
+    setDbExamId(null);
+    showToast('Đã sẵn sàng soạn bản thảo đề thi mới.', 'info');
+  };
+
+  const validateDraftForSave = (exam: DraftExam): string | null => {
+    const title = exam.title.trim();
+    if (!title) return 'Tên đề thi không được để trống.';
+    if (title.length > 255) return 'Tên đề thi không được vượt quá 255 ký tự.';
+
+    const category = (exam.category || '').trim();
+    if (!category) return 'Danh mục không được để trống.';
+    if (category.length > 50) return 'Danh mục không được vượt quá 50 ký tự.';
+
+    const timeLimit = Number(exam.timeLimit);
+    if (!Number.isInteger(timeLimit) || timeLimit < MIN_TIME_LIMIT || timeLimit > MAX_TIME_LIMIT) {
+      return `Thời gian làm bài phải từ ${MIN_TIME_LIMIT} đến ${MAX_TIME_LIMIT} phút.`;
+    }
+
+    const qCount = exam.questions?.length ?? 0;
+    if (qCount < MIN_QUESTION_COUNT) {
+      return `Theo quy định tạo đề, mỗi đề thi phải có tối thiểu ${MIN_QUESTION_COUNT} câu hỏi (hiện có ${qCount} câu). Hãy yêu cầu AI thêm ${MIN_QUESTION_COUNT - qCount} câu nữa.`;
+    }
+    if (qCount > MAX_QUESTION_COUNT) {
+      return `Mỗi đề thi chỉ được có tối đa ${MAX_QUESTION_COUNT} câu hỏi (hiện có ${qCount} câu).`;
+    }
+    return null;
+  };
+
+  const buildExamPayload = (exam: DraftExam) => ({
+    title: exam.title.trim(),
+    description: exam.description,
+    category: (exam.category || 'Chung').trim(),
+    createdByAI: exam.createdByAI ?? true,
+    level: exam.level || 'Trung cấp',
+    timeLimit: Math.min(MAX_TIME_LIMIT, Math.max(MIN_TIME_LIMIT, Number(exam.timeLimit) || 30)),
+    totalScore: FIXED_TOTAL_SCORE,
+    status: 'Draft',
+    questions: (exam.questions ?? []).map(q => ({
+      questionId: q.id ?? null,
+      text: q.text,
+      type: q.type || 'Multiple Choice',
+      level: q.level || exam.level || 'Trung cấp',
+      options: q.options ?? [],
+      answer: q.answer || 'A',
+      imageUrl: q.imageUrl ?? null,
+    })),
+  });
 
   const handleSaveDraft = async () => {
     if (!draftExam) return;
-    if (draftExam.status === 'Draft' || draftExam.status === 'Published') {
-      showToast('Đề thi này đã được lưu trước đó.', 'info');
+    if (draftExam.status === 'Published') {
+      showToast('Đề thi này đã được xuất bản. Hãy chỉnh sửa ở trang Quản lý Đề thi.', 'info');
       return;
     }
-    setPublishing(true);
+    const validationError = validateDraftForSave(draftExam);
+    if (validationError) {
+      showToast(validationError, 'error');
+      return;
+    }
+    setSavingAction('draft');
     try {
+      const payload = buildExamPayload(draftExam);
       if (dbExamId) {
-        // Đã lưu nháp DB trước rồi -> chỉ cập nhật metadata
-        await examsApi.update(dbExamId, {
-          examId: dbExamId,
-          title: draftExam.title,
-          category: draftExam.category,
-          level: draftExam.level || 'Trung cấp',
-          timeLimit: draftExam.timeLimit,
-          totalScore: draftExam.totalScore,
-          status: 'Draft',
-        });
-        showToast(`Đề thi nháp "${stripCreatedByAI(draftExam.title)}" đã được cập nhật.`, 'success');
+        await examsApi.updateFull(dbExamId, payload);
+        setDraftExam(prev => (prev ? { ...prev, status: 'Draft', totalScore: FIXED_TOTAL_SCORE } : null));
+        showToast(`Đã cập nhật bản nháp "${stripCreatedByAI(draftExam.title)}" (#${dbExamId}).`, 'success');
       } else {
-        // Lần đầu lưu nháp -> tạo mới trong DB
-        const payload = {
-          title: draftExam.title,
-          category: draftExam.category,
-          createdByAI: draftExam.createdByAI || false,
-          level: draftExam.level || 'Trung cấp',
-          timeLimit: draftExam.timeLimit,
-          totalScore: draftExam.totalScore,
-          status: 'Draft',
-          questions: draftExam.questions?.map(q => ({
-            text: q.text,
-            type: q.type,
-            options: q.options,
-            answer: q.answer,
-            imageUrl: (q as any).imageUrl ?? null
-          }))
-        };
         const res = await examsApi.createFull(payload);
-        const newDbId = res.data.examId;
+        const newDbId = res.data.examId as number;
         setDbExamId(newDbId);
-        setDraftExam(prev => prev ? { ...prev, examId: newDbId, status: 'Draft' } : null);
+        setDraftExam(prev =>
+          prev
+            ? { ...prev, examId: newDbId, dbExamId: newDbId, status: 'Draft', totalScore: FIXED_TOTAL_SCORE }
+            : null
+        );
         showToast(`Đề thi nháp "${stripCreatedByAI(draftExam.title)}" đã được lưu (Mã: #${newDbId}).`, 'success');
       }
-    } catch (e) {
-      console.error(e);
-      showToast('Lưu nháp thất bại. Vui lòng kiểm tra kết nối.', 'error');
-    } finally { setPublishing(false); }
+    } catch (err: unknown) {
+      console.error(err);
+      showToast(getApiErrorMessage(err, 'Lưu nháp thất bại. Vui lòng kiểm tra dữ liệu và thử lại.'), 'error');
+    } finally {
+      setSavingAction(null);
+    }
   };
 
-  const handlePublish = async () => {
+  const requestPublish = () => {
     if (!draftExam) return;
     if (draftExam.status === 'Published') {
       showToast('Đề thi này đã được xuất bản trước đó.', 'info');
       return;
     }
-    setPublishing(true);
-    try {
-      if (dbExamId) {
-        // Đã có trong DB (nháp) -> chỉ cần update status thành Published
-        await examsApi.update(dbExamId, {
-          examId: dbExamId,
-          title: draftExam.title,
-          description: draftExam.description,
-          category: draftExam.category,
-          level: draftExam.level || 'Trung cấp',
-          timeLimit: draftExam.timeLimit,
-          totalScore: draftExam.totalScore,
-          status: 'Published',
-        });
-        setDraftExam(prev => prev ? { ...prev, status: 'Published' } : null);
-        showToast(`Thành công! Đề thi "${stripCreatedByAI(draftExam.title)}" đã được xuất bản công khai (Mã: #${dbExamId}).`, 'success');
-      } else {
-        // Chưa có trong DB -> tạo mới thẳng với status Published
-        const payload = {
-          title: draftExam.title,
-          description: draftExam.description,
-          createdByAI: draftExam.createdByAI || false,
-          category: draftExam.category,
-          level: draftExam.level || 'Trung cấp',
-          timeLimit: draftExam.timeLimit,
-          totalScore: draftExam.totalScore,
-          status: 'Published',
-          questions: draftExam.questions?.map(q => ({
-            text: q.text,
-            type: q.type,
-            options: q.options,
-            answer: q.answer,
-            imageUrl: (q as any).imageUrl ?? null
-          }))
-        };
-        const res = await examsApi.createFull(payload);
-        const newDbId = res.data.examId;
-        setDbExamId(newDbId);
-        setDraftExam(prev => prev ? { ...prev, examId: newDbId, status: 'Published' } : null);
-        showToast(`Thành công! Đề thi "${stripCreatedByAI(draftExam.title)}" đã được xuất bản công khai (Mã: #${newDbId}).`, 'success');
-      }
-    } catch (e) {
-      console.error(e);
-      showToast('Xuất bản thất bại. Vui lòng thử lại.', 'error');
+    const validationError = validateDraftForSave(draftExam);
+    if (validationError) {
+      showToast(validationError, 'error');
+      return;
     }
-    finally { setPublishing(false); }
+    setShowPublishConfirm(true);
+  };
+
+  const handlePublish = async () => {
+    if (!draftExam) return;
+    setSavingAction('publish');
+    let activeExamId = dbExamId;
+    try {
+      const payload = buildExamPayload(draftExam);
+      if (activeExamId) {
+        await examsApi.updateFull(activeExamId, payload);
+      } else {
+        const res = await examsApi.createFull(payload);
+        activeExamId = res.data.examId as number;
+        setDbExamId(activeExamId);
+        setDraftExam(prev =>
+          prev
+            ? { ...prev, examId: activeExamId!, dbExamId: activeExamId!, status: 'Draft', totalScore: FIXED_TOTAL_SCORE }
+            : null
+        );
+      }
+
+      await examsApi.approve(activeExamId);
+      setDraftExam(prev => (prev ? { ...prev, status: 'Published' } : null));
+      setShowPublishConfirm(false);
+      showToast(`Thành công! Đề thi "${stripCreatedByAI(draftExam.title)}" đã được duyệt và xuất bản (Mã: #${activeExamId}).`, 'success');
+    } catch (err: unknown) {
+      console.error(err);
+      setShowPublishConfirm(false);
+      const errMsg = getApiErrorMessage(err, 'Xuất bản thất bại. Vui lòng thử lại.');
+      if (activeExamId && !dbExamId) {
+        showToast(`Đã lưu bản nháp #${activeExamId}, nhưng chưa thể xuất bản: ${errMsg}`, 'error');
+      } else {
+        showToast(errMsg, 'error');
+      }
+    } finally {
+      setSavingAction(null);
+    }
   };
 
   const isEmbed = window.self !== window.top;
@@ -567,13 +858,11 @@ const AdminChatbot: React.FC = () => {
         {/* Main Chat Section */}
         <div
           className="chat-section"
-          onDragEnter={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(true); }}
           onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
-          onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); if (!e.currentTarget.contains(e.relatedTarget as Node)) setIsDragging(false); }}
           onDrop={async (e) => {
             e.preventDefault(); e.stopPropagation(); setIsDragging(false);
             const file = e.dataTransfer.files?.[0];
-            if (file) await handleFileUpload(file);
+            if (file) await handleFileUpload();
           }}
         >
           {/* Drag-and-drop overlay */}
@@ -602,6 +891,17 @@ const AdminChatbot: React.FC = () => {
                 </div>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setShowClearConfirm(true)}
+              disabled={sending || visionParsing}
+              aria-label="Bắt đầu cuộc trò chuyện mới"
+              title="Cuộc trò chuyện mới / Xóa lịch sử"
+              className="px-3 py-2 text-xs font-semibold text-slate-600 hover:text-red-600 bg-surface-bg hover:bg-red-50 border border-surface-border hover:border-red-200 rounded-xl transition-colors flex items-center gap-1.5 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              <RotateCcw size={14} aria-hidden="true" />
+              <span className="hidden sm:inline">Làm mới</span>
+            </button>
           </div>
 
           {toast && (
@@ -701,19 +1001,117 @@ const AdminChatbot: React.FC = () => {
                   </div>
                 )}
 
-                {/* Simple hint row */}
-                <div className="file-guide-banner">
-                  <div className="file-guide-icon" aria-hidden="true">
-                    <Lightbulb size={15} />
+                {/* Simple hint row + Smart Vision OCR button */}
+                <div className="file-guide-banner flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                  <div className="flex items-start gap-2.5">
+                    <div className="file-guide-icon" aria-hidden="true">
+                      <Lightbulb size={15} />
+                    </div>
+                    <div className="file-guide-content">
+                      <p className="file-guide-title">
+                        {attachedFile.isLikelyScanned
+                          ? 'File có ít văn bản (PDF scan / ảnh). Nên dùng Vision AI để trích xuất trực tiếp.'
+                          : 'File chưa có đáp án / level? Ghi thêm vào ô bên dưới rồi gửi, hoặc trích xuất trực tiếp bằng Vision AI.'}
+                      </p>
+                      <p className="file-guide-desc">
+                        Ví dụ: <code>Đáp án: 1-A, 2-C, 3-B, 4-D. Level: Trung cấp. Hãy tạo đề từ file này.</code>
+                      </p>
+                    </div>
                   </div>
-                  <div className="file-guide-content">
-                    <p className="file-guide-title">File chưa có đáp án / level? Ghi thêm vào ô bên dưới rồi gửi.</p>
-                    <p className="file-guide-desc">
-                      Ví dụ: <code>Đáp án: 1-A, 2-C, 3-B, 4-D. Level: Trung cấp. Hãy tạo đề từ file này.</code>
-                    </p>
-                  </div>
+                  {attachedFile.file && (
+                    <button
+                      type="button"
+                      onClick={handleExtractWithVision}
+                      disabled={visionParsing || sending}
+                      className="shrink-0 px-3 py-2 rounded-xl bg-primary text-white hover:bg-primary-dark text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    >
+                      <Sparkles size={14} aria-hidden="true" />
+                      {visionParsing ? 'Đang trích xuất Vision...' : 'Trích xuất bằng Vision AI'}
+                    </button>
+                  )}
                 </div>
               </>
+            )}
+
+            {/* Bộ chọn nhanh phân bổ độ khó (Sơ cấp / Trung cấp / Cao cấp) */}
+            {showLevelBuilder && (
+              <div className="mb-2.5 p-3 rounded-xl border border-primary/25 bg-primary-light/30 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-primary-dark uppercase tracking-wider">
+                    Tạo đề theo phân bổ độ khó ({MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT} câu)
+                  </span>
+                  <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                    levelMixTotal >= MIN_QUESTION_COUNT && levelMixTotal <= MAX_QUESTION_COUNT
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-red-100 text-red-700'
+                  }`}>
+                    Tổng: {levelMixTotal} câu
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Chủ đề</label>
+                    <input
+                      type="text"
+                      list={categoryListId}
+                      value={levelMix.category}
+                      onChange={e => setLevelMix(prev => ({ ...prev, category: e.target.value }))}
+                      placeholder="VD: C#, SQL, Python..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-surface-border bg-surface-card text-xs text-slate-900 focus:outline-none focus:border-primary"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-blue-700 mb-1">Sơ cấp</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={MAX_QUESTION_COUNT}
+                      value={levelMix.easy}
+                      onChange={e => setLevelMix(prev => ({ ...prev, easy: Math.max(0, Number(e.target.value) || 0) }))}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-surface-border bg-surface-card text-xs text-slate-900 focus:outline-none focus:border-primary"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-emerald-700 mb-1">Trung cấp</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={MAX_QUESTION_COUNT}
+                      value={levelMix.medium}
+                      onChange={e => setLevelMix(prev => ({ ...prev, medium: Math.max(0, Number(e.target.value) || 0) }))}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-surface-border bg-surface-card text-xs text-slate-900 focus:outline-none focus:border-primary"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-amber-700 mb-1">Cao cấp</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={MAX_QUESTION_COUNT}
+                      value={levelMix.hard}
+                      onChange={e => setLevelMix(prev => ({ ...prev, hard: Math.max(0, Number(e.target.value) || 0) }))}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-surface-border bg-surface-card text-xs text-slate-900 focus:outline-none focus:border-primary"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowLevelBuilder(false)}
+                    className="px-3 py-1.5 rounded-lg border border-surface-border bg-surface-card text-xs font-semibold text-slate-600 hover:bg-surface-muted"
+                  >
+                    Đóng
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSendLevelMix}
+                    disabled={sending || visionParsing || levelMixTotal < MIN_QUESTION_COUNT || levelMixTotal > MAX_QUESTION_COUNT}
+                    className="px-3.5 py-1.5 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary-dark disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Tạo đề theo phân bổ
+                  </button>
+                </div>
+              </div>
             )}
 
             <div className="input-wrapper-chat">
@@ -727,26 +1125,29 @@ const AdminChatbot: React.FC = () => {
                 onChange={async (e) => {
                   const file = e.target.files?.[0];
                   if (!file) return;
-                  await handleFileUpload(file);
+                  await handleFileUpload();
                   e.target.value = '';
                 }}
               />
               <button
                 type="button"
-                className={`upload-button-chat ${uploadingFile ? 'uploading' : ''} ${attachedFile ? 'has-file' : ''}`}
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploadingFile || sending}
-                aria-label={attachedFile ? `Đổi tệp đính kèm (${attachedFile.name})` : 'Tải lên tài liệu PDF hoặc Word'}
-                title={attachedFile ? `Đang đính kèm: ${attachedFile.name}` : 'Tải lên tài liệu PDF/Word'}
+                className="upload-button-chat opacity-45 cursor-not-allowed"
+                onClick={() => showToast('Tính năng đính kèm tệp đang tạm ngưng — 100% câu hỏi được lấy từ Ngân hàng câu hỏi.', 'info')}
+                aria-disabled="true"
+                aria-label="Tính năng đính kèm tệp đang tạm ngưng"
+                title="Tính năng đính kèm tệp đang tạm ngưng (100% câu hỏi từ Ngân hàng câu hỏi)"
               >
-                {uploadingFile ? (
-                  <div
-                    aria-hidden="true"
-                    className="w-4 h-4 border-2 border-slate-300 border-t-primary rounded-full animate-spin"
-                  />
-                ) : (
-                  <Paperclip size={16} aria-hidden="true" />
-                )}
+                <Paperclip size={16} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className={`upload-button-chat ${showLevelBuilder ? 'has-file' : ''}`}
+                onClick={() => setShowLevelBuilder(prev => !prev)}
+                disabled={sending || visionParsing}
+                aria-label="Chọn nhanh số câu Sơ cấp, Trung cấp, Cao cấp"
+                title="Phân bổ số câu Sơ cấp / Trung cấp / Cao cấp"
+              >
+                <SlidersHorizontal size={16} aria-hidden="true" />
               </button>
               <label htmlFor={chatInputId} className="sr-only">
                 Nhập tin nhắn cho trợ lý AI
@@ -771,7 +1172,7 @@ const AdminChatbot: React.FC = () => {
                 type="button"
                 className="send-button-chat"
                 onClick={handleSend}
-                disabled={sending || !input.trim()}
+                disabled={sending || visionParsing || !input.trim()}
                 aria-label="Gửi tin nhắn"
                 title="Gửi tin nhắn"
               >
@@ -780,7 +1181,7 @@ const AdminChatbot: React.FC = () => {
             </div>
             <div className="text-center mt-2.5">
               <span className="text-[11px] text-slate-500 font-medium">
-                AI có thể nhầm lẫn. Hãy kiểm tra lại thông tin quan trọng.&nbsp;&nbsp;|&nbsp;&nbsp;<strong>Shift+Enter</strong> để xuống dòng.
+                100% câu hỏi được chọn từ Ngân hàng câu hỏi&nbsp;&nbsp;|&nbsp;&nbsp;Đính kèm tệp đang tạm ngưng&nbsp;&nbsp;|&nbsp;&nbsp;<strong>Shift+Enter</strong> để xuống dòng.
               </span>
             </div>
           </div>
@@ -820,7 +1221,11 @@ const AdminChatbot: React.FC = () => {
                   Yêu cầu AI tạo đề thi.<br />Bản thảo sẽ xuất hiện tại đây.
                 </p>
                 <div className="mt-5 flex flex-wrap justify-center gap-2">
-                  {["Tạo đề ASP.NET CORE", "Tạo đề C#", "Tạo đề SQL"].map(hint => (
+                  {[
+                    'Tạo đề ASP.NET CORE 10 câu',
+                    'Tạo đề C# gồm 4 câu sơ cấp, 4 câu trung cấp, 2 câu cao cấp',
+                    'Tạo đề SQL 15 câu trung cấp',
+                  ].map(hint => (
                     <button
                       type="button"
                       key={hint}
@@ -834,14 +1239,37 @@ const AdminChatbot: React.FC = () => {
               </div>
             ) : (
               <div className="space-y-4">
-                <div className="px-3 py-2 rounded-xl bg-amber-50 text-amber-800 text-xs font-medium border border-amber-200">
-                  Bản thảo đã sẵn sàng. Nếu số câu bị AI lệch hoặc hệ thống đã tự thêm câu, bạn sẽ thấy thông báo trong khung hội thoại.
-                </div>
-                {draftExam.questions && draftExam.questions.length > 0 && (
-                  <div className="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-medium border border-emerald-200">
-                    Đề hiện có {draftExam.questions.length} câu trong bản nháp.
-                  </div>
-                )}
+                {(() => {
+                  const qCount = draftExam.questions?.length ?? 0;
+                  const levelCounts = draftExam.levelDistribution || computeLevelCounts(draftExam.questions, draftExam.level || 'Trung cấp');
+                  const countValid = qCount >= MIN_QUESTION_COUNT && qCount <= MAX_QUESTION_COUNT;
+                  return (
+                    <>
+                      <div className="px-3 py-2 rounded-xl bg-amber-50 text-amber-800 text-xs font-medium border border-amber-200">
+                        Quy chuẩn hệ thống: thang điểm {FIXED_TOTAL_SCORE}, thời gian {MIN_TIME_LIMIT}–{MAX_TIME_LIMIT} phút, từ {MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT} câu hỏi.
+                      </div>
+                      {draftExam.progress >= 100 && !countValid && (
+                        <div className="px-3 py-2 rounded-xl bg-red-50 text-red-700 text-xs font-semibold border border-red-200">
+                          {qCount < MIN_QUESTION_COUNT
+                            ? `Bản thảo hiện có ${qCount}/${MIN_QUESTION_COUNT} câu tối thiểu. Hãy chat: "Thêm ${MIN_QUESTION_COUNT - qCount} câu nữa" trước khi lưu hoặc xuất bản.`
+                            : `Bản thảo đang có ${qCount}/${MAX_QUESTION_COUNT} câu tối đa. Vui lòng yêu cầu AI rút gọn về tối đa ${MAX_QUESTION_COUNT} câu.`}
+                        </div>
+                      )}
+                      {qCount > 0 && countValid && (
+                        <div className="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-medium border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                          <span>Đề hiện có <strong>{qCount}</strong> câu hợp lệ trong bản nháp.</span>
+                          <span className="text-[11px] font-semibold">
+                            {[
+                              levelCounts['Sơ cấp'] ? `${levelCounts['Sơ cấp']} Sơ cấp` : null,
+                              levelCounts['Trung cấp'] ? `${levelCounts['Trung cấp']} Trung cấp` : null,
+                              levelCounts['Cao cấp'] ? `${levelCounts['Cao cấp']} Cao cấp` : null,
+                            ].filter(Boolean).join(' · ')}
+                          </span>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
                 <div className={`draft-card ${highlightDraft ? 'active' : ''}`}>
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -849,13 +1277,7 @@ const AdminChatbot: React.FC = () => {
                         {draftExam.status === 'Published' ? 'ĐÃ ĐĂNG' : 'NHÁP'}
                       </span>
                       {draftExam.level && (
-                        <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider border ${
-                          draftExam.level === 'Sơ cấp'
-                            ? 'text-blue-700 bg-blue-50 border-blue-200'
-                            : draftExam.level === 'Cao cấp'
-                              ? 'text-amber-700 bg-amber-50 border-amber-200'
-                              : 'text-primary-dark bg-primary-light border-primary/20'
-                        }`}>
+                        <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider border ${getLevelBadgeClass(draftExam.level)}`}>
                           {draftExam.level}
                         </span>
                       )}
@@ -866,7 +1288,7 @@ const AdminChatbot: React.FC = () => {
                   <div className="flex flex-wrap gap-3 text-xs text-slate-600 mb-4">
                     <span>Danh mục: <strong>{draftExam.category || 'Chung'}</strong></span>
                     <span>Thời gian: <strong>{draftExam.timeLimit || 30} phút</strong></span>
-                    <span>Tổng điểm: <strong>{draftExam.totalScore || 10}</strong></span>
+                    <span>Tổng điểm: <strong>{FIXED_TOTAL_SCORE}</strong></span>
                   </div>
 
                   <div className="space-y-2">
@@ -884,17 +1306,24 @@ const AdminChatbot: React.FC = () => {
 
                 {draftExam.questions?.map((q, idx) => (
                   <div key={idx} className="draft-card">
-                    <div className="flex items-center justify-between mb-3">
-                      <span className="question-tag">Câu hỏi {idx + 1}</span>
+                    <div className="flex items-center justify-between mb-3 gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="question-tag">Câu hỏi {idx + 1}</span>
+                        {(q.level || draftExam.level) && (
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getLevelBadgeClass(q.level || draftExam.level)}`}>
+                            {q.level || draftExam.level}
+                          </span>
+                        )}
+                      </div>
                       <span className="text-xs font-semibold text-slate-500">{q.type}</span>
                     </div>
                     <p className="text-sm font-bold text-slate-900 leading-relaxed mb-3">{q.text}</p>
 
                     {/* Hiển thị ảnh đính kèm câu hỏi (nếu có) */}
-                    {(q as any).imageUrl && (
+                    {q.imageUrl && (
                       <div className="mb-3">
                         <img
-                          src={getImageUrl((q as any).imageUrl)!}
+                          src={getImageUrl(q.imageUrl)!}
                           alt={`Ảnh câu hỏi ${idx + 1}`}
                           className="w-full max-h-56 object-contain rounded-xl border border-surface-border bg-surface-bg"
                           onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
@@ -940,36 +1369,127 @@ const AdminChatbot: React.FC = () => {
                     <span className="text-xs font-bold uppercase tracking-wider">AI đang làm việc...</span>
                   </div>
                 )}
-
-                <div className="flex flex-wrap gap-2 mt-6">
-                  <button
-                    type="button"
-                    onClick={handleEdit}
-                    disabled={draftExam.progress < 100}
-                    className="flex-1 min-w-[100px] py-2.5 px-3 bg-surface-muted text-slate-700 text-xs font-bold rounded-xl hover:bg-slate-200 transition-colors flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                  >
-                    <Pencil size={14} aria-hidden="true" /> Chỉnh sửa
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveDraft}
-                    disabled={publishing || draftExam.progress < 100}
-                    className="flex-1 min-w-[100px] py-2.5 px-3 bg-surface-card text-primary border border-primary/25 text-xs font-bold rounded-xl hover:bg-primary-light transition-colors flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                  >
-                    {publishing ? 'Đang lưu...' : dbExamId ? 'Cập nhật nháp' : 'Lưu nháp'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handlePublish}
-                    disabled={publishing || draftExam.progress < 100}
-                    className="flex-[1.5] min-w-[130px] py-2.5 px-3 bg-primary text-white text-xs font-bold rounded-xl hover:bg-primary-dark transition-colors flex items-center justify-center gap-1.5 shadow-lg shadow-primary/15 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                  >
-                    <Upload size={14} aria-hidden="true" /> {publishing ? 'Đang xử lý...' : dbExamId ? 'Xuất bản' : 'Xuất bản ngay'}
-                  </button>
-                </div>
               </div>
             )}
           </div>
+
+          {/* Sticky Draft Action Footer */}
+          {draftExam && (() => {
+            const qCount = draftExam.questions?.length ?? 0;
+            const timeVal = Number(draftExam.timeLimit) || 30;
+            const countValid = qCount >= MIN_QUESTION_COUNT && qCount <= MAX_QUESTION_COUNT;
+            const timeValid = timeVal >= MIN_TIME_LIMIT && timeVal <= MAX_TIME_LIMIT;
+            const readyToSave = draftExam.progress >= 100 && countValid && timeValid && !publishing;
+            const isPublished = draftExam.status === 'Published';
+
+            return (
+              <div className="draft-action-footer">
+                <div className="flex items-center justify-between gap-2 text-[11px] mb-2.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className={`font-bold px-2 py-0.5 rounded-md ${
+                      countValid ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'
+                    }`}>
+                      {qCount}/{MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT} câu
+                    </span>
+                    <span className={`font-semibold px-2 py-0.5 rounded-md ${
+                      timeValid ? 'bg-slate-100 text-slate-600' : 'bg-red-50 text-red-700'
+                    }`}>
+                      {timeVal} phút
+                    </span>
+                    <span className="font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
+                      {FIXED_TOTAL_SCORE} điểm
+                    </span>
+                  </div>
+                  <span className="text-slate-500 font-semibold shrink-0">
+                    {isPublished ? `Đã đăng #${dbExamId}` : dbExamId ? `Nháp DB #${dbExamId}` : 'Chưa lưu DB'}
+                  </span>
+                </div>
+
+                {isPublished ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleOpenInExamManager}
+                      className="h-10 px-3.5 rounded-xl border border-surface-border bg-surface-bg hover:bg-surface-muted text-slate-700 text-xs font-bold transition-colors flex items-center justify-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    >
+                      <ExternalLink size={14} aria-hidden="true" />
+                      <span>Xem trong QL Đề</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleStartNewDraft}
+                      className="h-10 px-3.5 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold transition-colors flex items-center justify-center gap-1.5 shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      <span>Soạn đề mới</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-[auto_1fr_1.35fr] gap-2">
+                    {dbExamId ? (
+                      <button
+                        type="button"
+                        onClick={handleOpenInExamManager}
+                        disabled={draftExam.progress < 100 || publishing}
+                        title="Mở trong Quản lý Đề thi để sắp xếp hoặc thêm câu từ ngân hàng"
+                        className="h-10 px-3 rounded-xl border border-surface-border bg-surface-bg hover:bg-surface-muted text-slate-700 text-xs font-bold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                      >
+                        <ExternalLink size={14} aria-hidden="true" />
+                        <span>Chi tiết</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={openSettingsModal}
+                        disabled={draftExam.progress < 100 || publishing}
+                        title="Chỉnh sửa tên, mô tả, danh mục, cấp độ và thời gian trước khi lưu"
+                        className="h-10 px-3 rounded-xl border border-surface-border bg-surface-bg hover:bg-surface-muted text-slate-700 text-xs font-bold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                      >
+                        <SlidersHorizontal size={14} aria-hidden="true" />
+                        <span>Cấu hình</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleSaveDraft}
+                      disabled={!readyToSave}
+                      className="h-10 px-3 rounded-xl border border-primary/30 bg-primary-light/40 hover:bg-primary-light text-primary-dark text-xs font-bold transition-colors flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    >
+                      {savingAction === 'draft' ? (
+                        <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Save size={14} aria-hidden="true" />
+                      )}
+                      <span>
+                        {savingAction === 'draft'
+                          ? 'Đang lưu...'
+                          : dbExamId
+                            ? 'Cập nhật nháp'
+                            : 'Lưu nháp'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={requestPublish}
+                      disabled={!readyToSave}
+                      className="h-10 px-4 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-bold transition-colors flex items-center justify-center gap-1.5 shadow-md shadow-primary/20 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    >
+                      {savingAction === 'publish' ? (
+                        <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <CheckCircle2 size={15} aria-hidden="true" />
+                      )}
+                      <span>
+                        {savingAction === 'publish' ? 'Đang duyệt...' : 'Duyệt & Xuất bản'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
 
@@ -979,24 +1499,47 @@ const AdminChatbot: React.FC = () => {
         onClose={() => setShowSettingsModal(false)}
         title="Cấu hình bản thảo đề thi"
         subtitle={
-          dbExamId
-            ? `Đề thi đã được lưu trong hệ thống (#${dbExamId}). Chỉnh sửa chi tiết tại trang Quản lý Đề thi.`
-            : 'Điều chỉnh thông tin đề thi trước khi Lưu nháp hoặc Xuất bản.'
+          draftExam?.status === 'Published'
+            ? `Đề thi đã được xuất bản (#${dbExamId}). Chỉnh sửa chi tiết tại trang Quản lý Đề thi.`
+            : `Điều chỉnh thông tin đề thi (thời gian ${MIN_TIME_LIMIT}–${MAX_TIME_LIMIT} phút, thang điểm cố định ${FIXED_TOTAL_SCORE}).`
         }
         size="md"
         headerIcon={<Settings size={20} aria-hidden="true" />}
       >
+        <datalist id={categoryListId}>
+          {knownCategories.map(c => (
+            <option key={c} value={c} />
+          ))}
+        </datalist>
+
         <form onSubmit={handleSaveSettings} className="space-y-4">
           <div>
             <label htmlFor={settingTitleId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-              Tên đề thi
+              Tên đề thi <span className="text-red-500">*</span>
             </label>
             <input
               id={settingTitleId}
               type="text"
-              disabled={Boolean(dbExamId)}
+              required
+              maxLength={255}
+              disabled={draftExam?.status === 'Published'}
               value={settingsForm.title}
               onChange={e => setSettingsForm(prev => ({ ...prev, title: e.target.value }))}
+              className="w-full px-3.5 py-2.5 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 disabled:opacity-60"
+            />
+          </div>
+
+          <div>
+            <label htmlFor={settingDescId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+              Mô tả
+            </label>
+            <textarea
+              id={settingDescId}
+              rows={2}
+              disabled={draftExam?.status === 'Published'}
+              value={settingsForm.description}
+              onChange={e => setSettingsForm(prev => ({ ...prev, description: e.target.value }))}
+              placeholder="Mô tả đề thi..."
               className="w-full px-3.5 py-2.5 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 disabled:opacity-60"
             />
           </div>
@@ -1004,12 +1547,15 @@ const AdminChatbot: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor={settingCategoryId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                Danh mục
+                Danh mục <span className="text-red-500">*</span>
               </label>
               <input
                 id={settingCategoryId}
                 type="text"
-                disabled={Boolean(dbExamId)}
+                required
+                maxLength={50}
+                list={categoryListId}
+                disabled={draftExam?.status === 'Published'}
                 value={settingsForm.category}
                 onChange={e => setSettingsForm(prev => ({ ...prev, category: e.target.value }))}
                 className="w-full px-3.5 py-2.5 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 disabled:opacity-60"
@@ -1022,7 +1568,7 @@ const AdminChatbot: React.FC = () => {
               </label>
               <select
                 id={settingLevelId}
-                disabled={Boolean(dbExamId)}
+                disabled={draftExam?.status === 'Published'}
                 value={settingsForm.level}
                 onChange={e => setSettingsForm(prev => ({ ...prev, level: e.target.value }))}
                 className="w-full px-3.5 py-2.5 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 disabled:opacity-60"
@@ -1037,13 +1583,14 @@ const AdminChatbot: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor={settingTimeId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                Thời gian (phút)
+                Thời gian ({MIN_TIME_LIMIT}–{MAX_TIME_LIMIT} phút)
               </label>
               <input
                 id={settingTimeId}
                 type="number"
-                min={1}
-                disabled={Boolean(dbExamId)}
+                min={MIN_TIME_LIMIT}
+                max={MAX_TIME_LIMIT}
+                disabled={draftExam?.status === 'Published'}
                 value={settingsForm.timeLimit}
                 onChange={e => setSettingsForm(prev => ({ ...prev, timeLimit: Number(e.target.value) }))}
                 className="w-full px-3.5 py-2.5 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 disabled:opacity-60"
@@ -1052,17 +1599,14 @@ const AdminChatbot: React.FC = () => {
 
             <div>
               <label htmlFor={settingScoreId} className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                Tổng điểm
+                Tổng điểm (cố định)
               </label>
               <input
                 id={settingScoreId}
                 type="number"
-                min={1}
-                step="0.5"
-                disabled={Boolean(dbExamId)}
-                value={settingsForm.totalScore}
-                onChange={e => setSettingsForm(prev => ({ ...prev, totalScore: Number(e.target.value) }))}
-                className="w-full px-3.5 py-2.5 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 disabled:opacity-60"
+                disabled
+                value={FIXED_TOTAL_SCORE}
+                className="w-full px-3.5 py-2.5 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 opacity-60 cursor-not-allowed"
               />
             </div>
           </div>
@@ -1075,12 +1619,12 @@ const AdminChatbot: React.FC = () => {
             >
               Đóng
             </button>
-            {dbExamId ? (
+            {draftExam?.status === 'Published' ? (
               <button
                 type="button"
                 onClick={() => {
                   setShowSettingsModal(false);
-                  navigate('/admin/exams');
+                  handleOpenInExamManager();
                 }}
                 className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-dark text-white text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
@@ -1097,6 +1641,46 @@ const AdminChatbot: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        isOpen={showPublishConfirm}
+        onClose={() => savingAction !== 'publish' && setShowPublishConfirm(false)}
+        onConfirm={handlePublish}
+        title="Duyệt và xuất bản đề thi?"
+        description={
+          draftExam ? (
+            <div className="space-y-1.5">
+              <p>
+                Đề thi: <strong>{stripCreatedByAI(draftExam.title)}</strong>
+              </p>
+              <ul className="text-xs space-y-1 list-disc pl-4 text-emerald-700">
+                <li>Danh mục: {draftExam.category || 'Chung'} · Cấp độ: {draftExam.level || 'Trung cấp'}</li>
+                <li>Số câu hỏi: {draftExam.questions?.length ?? 0} câu (quy định {MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT})</li>
+                <li>Thời gian: {draftExam.timeLimit || 30} phút · Tổng điểm: {FIXED_TOTAL_SCORE}</li>
+              </ul>
+              <p className="text-xs text-slate-600 pt-1">
+                Sau khi duyệt, đề thi sẽ hiển thị công khai và gửi thông báo tới học viên.
+              </p>
+            </div>
+          ) : null
+        }
+        confirmLabel="Duyệt & Xuất bản"
+        cancelLabel="Kiểm tra lại"
+        variant="primary"
+        loading={savingAction === 'publish'}
+      />
+
+      <ConfirmDialog
+        isOpen={showClearConfirm}
+        onClose={() => !clearingHistory && setShowClearConfirm(false)}
+        onConfirm={handleClearHistory}
+        title="Bắt đầu cuộc trò chuyện mới?"
+        description="Toàn bộ lịch sử hội thoại và bản thảo chưa lưu hiện tại sẽ được làm mới."
+        confirmLabel="Làm mới"
+        cancelLabel="Hủy"
+        variant="warning"
+        loading={clearingHistory}
+      />
     </AdminLayout>
   );
 };
