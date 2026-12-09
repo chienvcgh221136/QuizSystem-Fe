@@ -1366,13 +1366,19 @@ const AdminExams: React.FC = () => {
             >
               Tên đề thi <span className="text-red-500">*</span>
             </label>
-            <input
+            <textarea
               id={titleInputId}
               required
               maxLength={255}
-              className={inputCls}
+              rows={2}
+              className={`${inputCls} leading-relaxed min-h-[60px] max-h-28 overflow-y-auto resize-y`}
               value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
+              onChange={(e) => setForm({ ...form, title: e.target.value.replace(/[\r\n]+/g, ' ') })}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                }
+              }}
               placeholder="Nhập tên đề thi (duy nhất)..."
             />
           </div>
@@ -1386,11 +1392,11 @@ const AdminExams: React.FC = () => {
             </label>
             <textarea
               id={descInputId}
-              className={inputCls}
+              className={`${inputCls} leading-relaxed min-h-[96px] max-h-48 overflow-y-auto resize-y`}
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
               placeholder="Mô tả..."
-              rows={2}
+              rows={4}
             />
           </div>
 
