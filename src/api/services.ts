@@ -362,11 +362,13 @@ export const chatbotApi = {
     fileContent?: string,
     fileName?: string,
     imageUrls?: string[],
-    imageMap?: Record<string, string>
+    imageMap?: Record<string, string>,
+    category?: string,
+    level?: string
   ) =>
     api.post(
       '/Chatbot/ask',
-      { message, fileContent, fileName, imageUrls, imageMap },
+      { message, fileContent, fileName, imageUrls, imageMap, category, level },
       { timeout: 120000 }
     ),
   tutor: (payload: string | TutorRequestPayload) =>
@@ -492,6 +494,21 @@ export const chatbotApi = {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 120000,
     }),
+  importFileDraft: (payload: {
+    fileName?: string;
+    title?: string;
+    category?: string;
+    level?: string;
+    timeLimit?: number;
+    questions: Array<{
+      text: string;
+      type?: string;
+      level?: string;
+      options?: string[];
+      answer?: string;
+      imageUrl?: string | null;
+    }>;
+  }) => api.post('/Chatbot/import-file-draft', payload, { timeout: 120000 }),
   clearHistory: (scope?: 'tutor' | 'admin') =>
     api.delete('/Chatbot/history', scope ? { params: { scope } } : undefined),
 };
