@@ -1,0 +1,276 @@
+.qc-dash-hero {
+  --qc-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --qc-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  background: linear-gradient(125deg, #093718 0%, #0e5224 46%, #1b8f3d 100%);
+  position: relative;
+  overflow: hidden;
+}
+
+.qc-dash-grid {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.14) 1px, transparent 1px);
+  background-size: 20px 20px;
+  mask-image: radial-gradient(ellipse 85% 90% at 75% 40%, black 20%, transparent 85%);
+  -webkit-mask-image: radial-gradient(ellipse 85% 90% at 75% 40%, black 20%, transparent 85%);
+  pointer-events: none;
+}
+
+.qc-dash-orb {
+  position: absolute;
+  width: 340px;
+  height: 340px;
+  border-radius: 50%;
+  right: -60px;
+  top: -130px;
+  background: radial-gradient(circle, rgba(110, 231, 183, 0.22) 0%, rgba(110, 231, 183, 0) 70%);
+  pointer-events: none;
+  animation: qc-dash-float 9s ease-in-out infinite alternate;
+}
+
+@keyframes qc-dash-float {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(-18px, 14px, 0) scale(1.06);
+  }
+}
+
+.qc-dash-stats {
+  position: relative;
+  --mx: 50%;
+  --my: 50%;
+  transition: border-color 0.25s var(--qc-ease), box-shadow 0.3s var(--qc-ease);
+}
+
+.qc-dash-stats::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    240px circle at var(--mx) var(--my),
+    rgba(110, 231, 183, 0.18),
+    transparent 65%
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s var(--qc-ease);
+}
+
+@media (hover: hover) {
+  .qc-dash-stats:hover {
+    border-color: rgba(255, 255, 255, 0.26);
+  }
+
+  .qc-dash-stats:hover::before {
+    opacity: 1;
+  }
+}
+
+.qc-dash-ring-progress {
+  transition: stroke-dashoffset 0.9s var(--qc-ease), stroke 0.35s var(--qc-ease);
+}
+
+.qc-dash-bar-fill {
+  position: relative;
+  overflow: hidden;
+  transition: width 0.85s var(--qc-ease);
+}
+
+.qc-dash-bar-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.45) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: qc-dash-shimmer 2.8s var(--qc-ease) infinite;
+}
+
+@keyframes qc-dash-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  45%,
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+.qc-dash-cta-primary,
+.qc-dash-cta-secondary {
+  transition:
+    transform 0.35s var(--qc-spring),
+    box-shadow 0.25s var(--qc-ease),
+    background-color 0.2s var(--qc-ease);
+}
+
+.qc-dash-cta-primary:hover,
+.qc-dash-cta-secondary:hover {
+  transform: translateY(-2px);
+}
+
+.qc-dash-cta-primary:active,
+.qc-dash-cta-secondary:active {
+  transform: scale(0.97);
+  transition-duration: 0.1s;
+}
+
+.qc-dash-cta-arrow {
+  transition: transform 0.35s var(--qc-spring);
+}
+
+.qc-dash-cta-primary:hover .qc-dash-cta-arrow {
+  transform: translateX(3px);
+}
+
+.qc-dash-wrong-pill {
+  transition:
+    transform 0.25s var(--qc-spring),
+    background-color 0.2s var(--qc-ease),
+    border-color 0.2s var(--qc-ease);
+}
+
+.qc-dash-wrong-pill:hover {
+  transform: translateY(-1px);
+}
+
+.qc-dash-wrong-pill:active {
+  transform: scale(0.97);
+}
+
+/* Carousel Edge Fade Mask */
+.qc-dash-carousel-wrap {
+  position: relative;
+}
+
+.qc-dash-carousel {
+  scrollbar-width: none;
+}
+
+.qc-dash-carousel::-webkit-scrollbar {
+  display: none;
+}
+
+@media (min-width: 640px) {
+  .qc-dash-carousel-wrap[data-fade-right="true"][data-fade-left="false"] .qc-dash-carousel {
+    mask-image: linear-gradient(to right, black calc(100% - 48px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - 48px), transparent 100%);
+  }
+
+  .qc-dash-carousel-wrap[data-fade-left="true"][data-fade-right="false"] .qc-dash-carousel {
+    mask-image: linear-gradient(to right, transparent 0%, black 48px);
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, black 48px);
+  }
+
+  .qc-dash-carousel-wrap[data-fade-left="true"][data-fade-right="true"] .qc-dash-carousel {
+    mask-image: linear-gradient(
+      to right,
+      transparent 0%,
+      black 40px,
+      black calc(100% - 48px),
+      transparent 100%
+    );
+    -webkit-mask-image: linear-gradient(
+      to right,
+      transparent 0%,
+      black 40px,
+      black calc(100% - 48px),
+      transparent 100%
+    );
+  }
+}
+
+.qc-dash-chip,
+.qc-dash-card-btn {
+  transition:
+    transform 0.24s var(--qc-spring),
+    background-color 0.18s var(--qc-ease),
+    border-color 0.18s var(--qc-ease),
+    color 0.18s var(--qc-ease),
+    box-shadow 0.2s var(--qc-ease);
+}
+
+.qc-dash-chip:active,
+.qc-dash-card-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.qc-dash-recent-row {
+  transition: background-color 0.18s var(--qc-ease);
+}
+
+.qc-dash-recent-row:hover {
+  background-color: rgba(248, 250, 252, 0.9);
+}
+
+@media (hover: hover) {
+  .qc-dash-recent-ai {
+    opacity: 0.86;
+    transform: translateX(0);
+    transition:
+      opacity 0.18s var(--qc-ease),
+      transform 0.24s var(--qc-spring),
+      background-color 0.18s var(--qc-ease);
+  }
+
+  .qc-dash-recent-row:hover .qc-dash-recent-ai,
+  .qc-dash-recent-row:focus-within .qc-dash-recent-ai {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qc-dash-orb,
+  .qc-dash-bar-fill::after {
+    animation: none !important;
+  }
+
+  .qc-dash-ring-progress,
+  .qc-dash-bar-fill,
+  .qc-dash-cta-primary,
+  .qc-dash-cta-secondary,
+  .qc-dash-cta-arrow,
+  .qc-dash-wrong-pill,
+  .qc-dash-chip,
+  .qc-dash-card-btn {
+    transition-duration: 0.001ms !important;
+  }
+
+  .qc-dash-cta-primary:hover,
+  .qc-dash-cta-secondary:hover,
+  .qc-dash-wrong-pill:hover {
+    transform: none;
+  }
+}
+
+/* #357 Proximity-Breathing Headline Typography */
+.qc-u357-tx {
+  display: inline;
+}
+
+.qc-u357-word {
+  display: inline-flex;
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.qc-u357-sp {
+  white-space: pre;
+}
+
+.qc-u357-c {
+  display: inline-block;
+  text-align: center;
+  font-weight: var(--w, 600);
+  transform: scale(var(--s, 1));
+  transform-origin: center 65%;
+  color: hsl(142 35% calc(88% + var(--k, 0) * 12%));
+  will-change: transform, font-weight;
+}

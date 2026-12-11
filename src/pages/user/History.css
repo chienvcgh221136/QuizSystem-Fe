@@ -1,0 +1,65 @@
+.qc-history-kpi {
+  --qc-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --qc-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  transition:
+    transform 0.3s var(--qc-spring),
+    box-shadow 0.25s var(--qc-ease),
+    border-color 0.25s var(--qc-ease);
+}
+
+@media (hover: hover) {
+  .qc-history-kpi:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 12px 24px -14px rgba(12, 69, 30, 0.2);
+    border-color: rgba(27, 143, 61, 0.3);
+  }
+}
+
+.qc-history-chip {
+  --qc-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --qc-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  transition:
+    transform 0.24s var(--qc-spring),
+    background-color 0.2s var(--qc-ease),
+    color 0.2s var(--qc-ease),
+    box-shadow 0.2s var(--qc-ease);
+}
+
+.qc-history-chip:active {
+  transform: scale(0.95);
+}
+
+.qc-history-row {
+  --qc-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: background-color 0.18s var(--qc-ease);
+}
+
+.qc-history-row:hover {
+  background-color: rgba(248, 250, 252, 0.9);
+}
+
+.qc-history-action {
+  --qc-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --qc-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  transition:
+    transform 0.24s var(--qc-spring),
+    background-color 0.18s var(--qc-ease),
+    color 0.18s var(--qc-ease);
+}
+
+.qc-history-action:active {
+  transform: scale(0.96);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qc-history-kpi,
+  .qc-history-chip,
+  .qc-history-row,
+  .qc-history-action {
+    transition-duration: 0.001ms !important;
+  }
+
+  .qc-history-kpi:hover {
+    transform: none;
+  }
+}

@@ -18,6 +18,8 @@ import {
   EyeOff,
   Filter,
   HelpCircle,
+  Layers,
+  Maximize2,
   RefreshCw,
   RotateCcw,
   Search,
@@ -100,6 +102,9 @@ const WrongQuestions: React.FC = () => {
   const [aiResponses, setAiResponses] = useState<Record<number, { mode: string; answer: string }>>({});
   const [aiErrors, setAiErrors] = useState<Record<number, string>>({});
   const [sessionDismissedCount, setSessionDismissedCount] = useState(0);
+  const [viewMode, setViewMode] = useState<'list' | 'focus'>('list');
+  const [focusIndex, setFocusIndex] = useState(0);
+  const [bulkDismissing, setBulkDismissing] = useState(false);
   const [toast, setToast] = useState<ToastData | null>(null);
 
   const fetchSeqRef = useRef(0);
@@ -136,6 +141,12 @@ const WrongQuestions: React.FC = () => {
         setTotalCount(data?.totalCount ?? 0);
         setTotalAllWrongCount(data?.totalAllWrongCount ?? 0);
         setUnmasteredCount(data?.unmasteredCount ?? 0);
+        setFocusIndex(0);
+        window.dispatchEvent(
+          new CustomEvent('quizchat:wrong-count-updated', {
+            detail: { unmasteredCount: data?.unmasteredCount ?? 0 },
+          })
+        );
         setTotalPages(data?.totalPages ?? 0);
         setAvailableExams(Array.isArray(data?.availableExams) ? data.availableExams : []);
         setAvailableCategories(Array.isArray(data?.availableCategories) ? data.availableCategories : []);
@@ -239,7 +250,13 @@ const WrongQuestions: React.FC = () => {
               : q
           )
         );
-        setUnmasteredCount((prev) => Math.max(0, prev - 1));
+        setUnmasteredCount((prev) => {
+          const next = Math.max(0, prev - 1);
+          window.dispatchEvent(
+            new CustomEvent('quizchat:wrong-count-updated', { detail: { unmasteredCount: next } })
+          );
+          return next;
+        });
         setWrongFeedback((prev) => {
           if (!prev[item.questionId]) return prev;
           const next = { ...prev };
@@ -463,8 +480,62 @@ const WrongQuestions: React.FC = () => {
     setAiPanelOpen((prev) => ({ ...prev, [targetQuestionId]: false }));
   };
 
+  const masteredOnPage = items.filter((q) => q.mastered);
+
+  const handleBulkDismissMastered = async () => {
+    if (masteredOnPage.length === 0 || bulkDismissing || practicingId !== null || dismissingId !== null) {
+      return;
+    }
+    setBulkDismissing(true);
+    let dismissedOk = 0;
+    const dismissedIds = new Set<number>();
+
+    for (const item of masteredOnPage) {
+      try {
+        await examResultsApi.dismissWrongQuestion(item.questionId);
+        dismissedIds.add(item.questionId);
+        dismissedOk += 1;
+      } catch {
+        // Bỏ qua câu lỗi, tiếp tục các câu còn lại
+      }
+    }
+
+    if (dismissedOk > 0) {
+      setSessionDismissedCount((prev) => prev + dismissedOk);
+      const remaining = items.filter((q) => !dismissedIds.has(q.questionId));
+      setItems(remaining);
+      setFocusIndex((prev) => Math.min(prev, Math.max(0, remaining.length - 1)));
+      setTotalAllWrongCount((prev) => Math.max(0, prev - dismissedOk));
+      setTotalCount((prev) => Math.max(0, prev - dismissedOk));
+      setToast({
+        variant: 'success',
+        message: `Đã ẩn ${dismissedOk} câu hỏi đã trả lời đúng.`,
+        duration: 3500,
+      });
+
+      if (remaining.length === 0) {
+        if (page > 1) {
+          setLoading(true);
+          setPage(Math.max(1, page - 1));
+        } else {
+          await reloadCurrentPage(1);
+        }
+      }
+    } else {
+      setToast({
+        variant: 'error',
+        message: 'Không thể ẩn các câu đã đúng lúc này. Vui lòng thử lại.',
+        duration: 4000,
+      });
+    }
+    setBulkDismissing(false);
+  };
+
   const pendingDismissCount = Math.max(0, totalAllWrongCount - unmasteredCount);
   const hasActiveFilter = Boolean(searchInput.trim() || selectedExamId || selectedCategory);
+  const safeFocusIndex = Math.min(focusIndex, Math.max(0, items.length - 1));
+  const displayedItems =
+    viewMode === 'focus' && items.length > 0 ? [items[safeFocusIndex]] : items;
 
   return (
     <UserLayout>
@@ -487,6 +558,57 @@ const WrongQuestions: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {items.length > 1 && (
+              <div
+                role="group"
+                aria-label="Chế độ ôn tập"
+                className="inline-flex items-center p-1 rounded-xl bg-surface-muted border border-surface-border"
+              >
+                <button
+                  type="button"
+                  onClick={() => setViewMode('list')}
+                  aria-pressed={viewMode === 'list'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    viewMode === 'list'
+                      ? 'bg-surface-card text-primary shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Layers size={14} aria-hidden="true" />
+                  Danh sách
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('focus')}
+                  aria-pressed={viewMode === 'focus'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    viewMode === 'focus'
+                      ? 'bg-surface-card text-primary shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Maximize2 size={14} aria-hidden="true" />
+                  Từng câu
+                </button>
+              </div>
+            )}
+
+            {masteredOnPage.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleBulkDismissMastered()}
+                disabled={bulkDismissing || loading}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors disabled:opacity-50"
+              >
+                {bulkDismissing ? (
+                  <RefreshCw size={14} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <EyeOff size={14} aria-hidden="true" />
+                )}
+                Ẩn câu đã đúng ({masteredOnPage.length})
+              </button>
+            )}
+
             <div className="inline-flex items-center gap-2 rounded-xl border border-surface-border bg-surface-card px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm">
               <EyeOff size={15} className="text-primary" aria-hidden="true" />
               <span>
@@ -665,7 +787,42 @@ const WrongQuestions: React.FC = () => {
           </div>
         ) : (
           <div className="flex flex-col gap-5">
-            {items.map((item, index) => {
+            {viewMode === 'focus' && items.length > 0 && (
+              <div className="bg-surface-card border border-surface-border rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+                <div className="flex items-center gap-3 flex-1 min-w-[200px]">
+                  <span className="text-xs font-bold text-slate-700 whitespace-nowrap">
+                    Câu {safeFocusIndex + 1} / {items.length}
+                  </span>
+                  <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden max-w-xs">
+                    <div
+                      className="h-full bg-primary rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.round(((safeFocusIndex + 1) / items.length) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safeFocusIndex === 0}
+                    onClick={() => setFocusIndex((i) => Math.max(0, i - 1))}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-surface-border bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    <ChevronLeft size={14} aria-hidden="true" /> Trước
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safeFocusIndex >= items.length - 1}
+                    onClick={() => setFocusIndex((i) => Math.min(items.length - 1, i + 1))}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-dark disabled:opacity-40"
+                  >
+                    Tiếp <ChevronRight size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            )}
+            {displayedItems.map((item, index) => {
               const isMastered = item.mastered;
               const isPracticing = practicingId === item.questionId;
               const isDismissing = dismissingId === item.questionId;
@@ -679,7 +836,8 @@ const WrongQuestions: React.FC = () => {
               const imageUrl = getImageUrl(item.imageUrl);
               const wrongMsg = wrongFeedback[item.questionId];
               const errorMsg = cardErrors[item.questionId];
-              const displayIndex = (page - 1) * PAGE_SIZE + index + 1;
+              const actualIdx = viewMode === 'focus' ? safeFocusIndex : index;
+              const displayIndex = (page - 1) * PAGE_SIZE + actualIdx + 1;
 
               const availableOptions = OPTION_KEYS.filter((key) => {
                 if (key === 'A' || key === 'B') return true;

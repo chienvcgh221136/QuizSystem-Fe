@@ -1,0 +1,679 @@
+.qc-u450 {
+  --qc-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --qc-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --qc-shadow: rgba(12, 69, 30, 0.16);
+  --qc-shadow-strong: rgba(12, 69, 30, 0.28);
+}
+
+/* Back-to-top button with circular scroll progress ring */
+.qc-u450-top {
+  position: fixed;
+  right: 16px;
+  bottom: 148px;
+  z-index: 40;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-surface-card);
+  color: var(--color-text-main);
+  box-shadow: 0 0 0 1px var(--color-surface-border), 0 10px 22px -12px var(--qc-shadow-strong);
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.5s var(--qc-spring), opacity 0.25s, visibility 0s;
+}
+
+.qc-u450-top:hover {
+  transform: translateY(-2px);
+}
+
+.qc-u450-top:active {
+  transform: scale(0.92);
+}
+
+.qc-u450-top > * {
+  grid-area: 1 / 1;
+}
+
+.qc-u450-top svg.qc-rg {
+  position: absolute;
+  inset: 0;
+  width: 44px;
+  height: 44px;
+  transform: rotate(-90deg);
+}
+
+.qc-u450-top .qc-rg circle {
+  fill: none;
+  stroke-width: 2.5;
+}
+
+.qc-u450-top .qc-rg .qc-tr {
+  stroke: var(--color-surface-border);
+}
+
+.qc-u450-top .qc-rg .qc-pr {
+  stroke: var(--color-primary);
+  stroke-linecap: round;
+  stroke-dasharray: 122.5;
+  stroke-dashoffset: calc(122.5 * (1 - var(--p, 0)));
+  transition: stroke-dashoffset var(--pd, 0.35s) cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.qc-u450-top svg.qc-ar {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.qc-u450-top.is-fly svg.qc-ar {
+  animation: qc-u450-fly 0.7s cubic-bezier(0.5, 0, 0.3, 1);
+}
+
+@keyframes qc-u450-fly {
+  45% {
+    transform: translateY(-30px);
+    opacity: 0;
+  }
+  46% {
+    transform: translateY(26px);
+    opacity: 0;
+  }
+}
+
+.qc-u450-top.is-hide,
+.qc-u450.is-open .qc-u450-top {
+  transform: translateY(10px) scale(0.6);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 0.35s var(--qc-ease), opacity 0.25s, visibility 0s 0.35s;
+}
+
+/* Morphing FAB -> Chat Panel */
+.qc-u450-fab {
+  position: fixed;
+  right: 16px;
+  bottom: 80px;
+  z-index: 45;
+  width: 56px;
+  height: 56px;
+  border-radius: 28px;
+  background: var(--color-primary);
+  box-shadow: 0 14px 28px -10px rgba(27, 143, 61, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  transition:
+    width 0.58s var(--qc-spring),
+    height 0.58s var(--qc-spring),
+    right 0.45s var(--qc-ease),
+    bottom 0.45s var(--qc-ease),
+    border-radius 0.45s var(--qc-ease),
+    background 0.2s,
+    box-shadow 0.35s;
+}
+
+.qc-u450:not(.is-open) .qc-u450-fab:hover {
+  background: var(--color-primary-dark);
+  box-shadow: 0 18px 34px -10px rgba(20, 108, 46, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.2);
+}
+
+.qc-u450.is-open .qc-u450-fab {
+  right: 12px;
+  bottom: 12px;
+  z-index: 50;
+  width: calc(100vw - 1.5rem);
+  height: calc(100dvh - 1.5rem);
+  border-radius: 20px;
+  background: var(--color-surface-card);
+  box-shadow: 0 26px 56px -18px var(--qc-shadow-strong), 0 0 0 1px var(--color-surface-border);
+}
+
+@media (min-width: 768px) {
+  .qc-u450-top {
+    right: 26px;
+    bottom: 86px;
+  }
+
+  .qc-u450-fab {
+    right: 20px;
+    bottom: 20px;
+  }
+
+  .qc-u450.is-open .qc-u450-fab {
+    right: 20px;
+    bottom: 20px;
+    width: 420px;
+    height: min(600px, 82vh);
+  }
+}
+
+@media (min-width: 1024px) {
+  .qc-u450.is-open .qc-u450-fab {
+    width: 460px;
+  }
+
+  .qc-u450.is-open.is-expanded .qc-u450-fab {
+    width: min(720px, calc(100vw - 48px));
+    height: min(760px, 88vh);
+  }
+}
+
+/* Launcher Button inside FAB */
+.qc-u450-open {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  padding: 3px;
+  border: 0;
+  border-radius: 28px;
+  overflow: hidden;
+  background: transparent;
+  color: #ffffff;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: opacity 0.2s, transform 0.45s var(--qc-spring), visibility 0s;
+}
+
+.qc-u450-open .qc-u450-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
+  filter: hue-rotate(-82deg) saturate(1.05);
+  transition: transform 0.4s var(--qc-spring);
+}
+
+.qc-u450-open:hover .qc-u450-logo {
+  transform: rotate(-6deg) scale(1.08);
+}
+
+.qc-u450-open:active {
+  transform: scale(0.9);
+}
+
+.qc-u450.is-open .qc-u450-open {
+  opacity: 0;
+  transform: scale(0.4) rotate(-30deg);
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.15s, transform 0.3s var(--qc-ease), visibility 0s 0.3s;
+}
+
+/* Tooltip pill next to launcher on hover */
+.qc-u450-tip {
+  position: fixed;
+  right: 84px;
+  bottom: 30px;
+  z-index: 44;
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(6px);
+  transition: opacity 0.2s var(--qc-ease), transform 0.25s var(--qc-ease);
+  box-shadow: 0 10px 24px -10px rgba(15, 23, 42, 0.45);
+}
+
+@media (hover: hover) and (min-width: 640px) {
+  .qc-u450:not(.is-open):has(.qc-u450-open:hover) .qc-u450-tip,
+  .qc-u450:not(.is-open):has(.qc-u450-open:focus-visible) .qc-u450-tip {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Expanded Chat Panel */
+.qc-u450-p {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.15s, visibility 0s 0.15s;
+}
+
+.qc-u450.is-open .qc-u450-p {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.25s 0.12s, visibility 0s;
+}
+
+.qc-u450-p > :not(.qc-u005-sky):not(.qc-u005-fp) {
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.2s, transform 0.4s var(--qc-spring);
+}
+
+.qc-u450.is-open .qc-u450-p > :not(.qc-u005-sky):not(.qc-u005-fp) {
+  opacity: 1;
+  transform: none;
+  transition-delay: calc(0.14s + var(--i, 0) * 50ms);
+}
+
+/* Header Avatar with mint online dot */
+.qc-u450-av {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  padding: 2px;
+  border-radius: 50%;
+  background: var(--color-primary-light);
+  border: 1.5px solid var(--color-primary);
+  color: var(--color-primary);
+  display: grid;
+  place-items: center;
+}
+
+.qc-u450-av-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
+  filter: hue-rotate(-82deg) saturate(1.05);
+}
+
+.qc-u450-av::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--color-primary-mid);
+  box-shadow: 0 0 0 2px var(--color-surface-card);
+}
+
+/* Bubble entrance animation (#005 origin pop) */
+.qc-u450-bb-me {
+  transform-origin: 100% 100%;
+  animation: qc-u450-pop 0.48s cubic-bezier(0.3, 1.5, 0.5, 1) both;
+}
+
+@keyframes qc-u450-pop {
+  from {
+    opacity: 0;
+    transform: translate(10px, 18px) scale(0.6);
+  }
+}
+
+/* #005 Message delivery status ("Đang gửi" -> "Đã gửi") */
+.qc-u005-st {
+  align-self: flex-end;
+  margin-top: 2px;
+  margin-right: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.qc-u005-st svg {
+  width: 16px;
+  height: 10px;
+  fill: none;
+  stroke: var(--color-primary);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  transition: stroke-dashoffset 0.5s var(--qc-ease) 0.08s;
+}
+
+.qc-u005-st.is-ok {
+  color: var(--color-primary-dark);
+}
+
+.qc-u005-st.is-ok svg {
+  stroke-dashoffset: 0;
+}
+
+/* #005 Composer pill & shake */
+.qc-u005-cp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 4px 0 14px;
+  border-radius: 9999px;
+  background: var(--color-surface-bg);
+  box-shadow: inset 0 0 0 1px var(--color-surface-border);
+  transition: background-color 0.2s var(--qc-ease), box-shadow 0.2s var(--qc-ease);
+}
+
+.qc-u005-cp:focus-within {
+  background: var(--color-surface-card);
+  box-shadow:
+    inset 0 0 0 1.5px var(--color-primary),
+    0 0 0 3px rgba(27, 143, 61, 0.14);
+}
+
+.qc-u005-cp.is-shake {
+  animation: qc-u005-sh 0.4s;
+}
+
+@keyframes qc-u005-sh {
+  25% {
+    transform: translateX(-6px);
+  }
+  50% {
+    transform: translateX(5px);
+  }
+  75% {
+    transform: translateX(-3px);
+  }
+}
+
+.qc-u005-in {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--color-text-main);
+  outline: none;
+}
+
+.qc-u005-in::placeholder {
+  color: #94a3b8;
+}
+
+.qc-u005-in:disabled {
+  opacity: 0.65;
+}
+
+/* #005 Paper-plane send button */
+.qc-u005-btn {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: linear-gradient(140deg, var(--color-primary), var(--color-primary-mid));
+  box-shadow: 0 8px 16px -8px rgba(27, 143, 61, 0.58);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.35s var(--qc-spring), background 0.35s, box-shadow 0.3s, opacity 0.2s;
+}
+
+.qc-u005-btn:hover:not(:disabled):not(.is-fly):not(.is-done) {
+  transform: translateY(-1px) scale(1.04);
+  box-shadow: 0 10px 20px -8px rgba(20, 108, 46, 0.65);
+}
+
+.qc-u005-btn:active:not(:disabled) {
+  transform: scale(0.9);
+}
+
+.qc-u005-btn:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
+}
+
+.qc-u005-btn.is-dim {
+  opacity: 0.72;
+}
+
+.qc-u005-pl {
+  width: 22px;
+  height: 20px;
+  transform: translate(-1px, 1px) rotate(-18deg);
+  transition: transform 0.45s var(--qc-spring), opacity 0.2s;
+}
+
+.qc-u005-btn.is-fly .qc-u005-pl {
+  opacity: 0;
+  transform: translate(10px, -10px) rotate(-30deg) scale(0.6);
+  transition: none;
+}
+
+.qc-u005-btn.is-back .qc-u005-pl {
+  animation: qc-u005-back 0.6s cubic-bezier(0.2, 1.2, 0.4, 1) both;
+}
+
+@keyframes qc-u005-back {
+  from {
+    opacity: 0;
+    transform: translate(-24px, 14px) rotate(10deg) scale(0.7);
+  }
+}
+
+.qc-u005-rg {
+  position: absolute;
+  inset: -4px;
+  width: 48px;
+  height: 48px;
+  transform: rotate(-90deg);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+
+.qc-u005-rg circle {
+  fill: none;
+  stroke: var(--color-primary-mid);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 145;
+  stroke-dashoffset: 145;
+}
+
+.qc-u005-btn.is-fly .qc-u005-rg {
+  opacity: 1;
+}
+
+.qc-u005-btn.is-fly .qc-u005-rg circle {
+  transition: stroke-dashoffset 1.05s cubic-bezier(0.4, 0, 0.3, 1);
+  stroke-dashoffset: 0;
+}
+
+.qc-u005-ck {
+  position: absolute;
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.qc-u005-btn.is-done {
+  background: linear-gradient(140deg, #119c72, #23b14d);
+  box-shadow: 0 8px 16px -8px rgba(17, 156, 114, 0.6);
+}
+
+.qc-u005-btn.is-done .qc-u005-ck {
+  opacity: 1;
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 0.35s 0.05s;
+}
+
+.qc-u005-btn.is-done .qc-u005-pl {
+  opacity: 0;
+}
+
+/* #005 Sky SVG trail & flying paper plane */
+.qc-u005-sky {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 30;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.qc-u005-tr {
+  fill: none;
+  stroke: var(--color-primary-mid);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-dasharray: 1.5 6;
+  opacity: 0.78;
+  transition: opacity 0.55s;
+}
+
+.qc-u005-fp {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 32px;
+  height: 28px;
+  margin: 0;
+  z-index: 31;
+  pointer-events: none;
+  filter: drop-shadow(0 6px 6px rgba(12, 69, 30, 0.25));
+}
+
+.qc-u005-fp svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* Quick Prompt Suggestions Hover & Press Micro-interactions */
+.qc-u450-prompts {
+  scrollbar-width: none;
+}
+
+.qc-u450-prompts::-webkit-scrollbar {
+  display: none;
+}
+
+.qc-u450-sparkle {
+  transition: transform 0.45s var(--qc-spring), color 0.2s var(--qc-ease);
+}
+
+.qc-u450-prompts:has(.qc-u450-chip:hover) .qc-u450-sparkle {
+  transform: rotate(18deg) scale(1.18);
+}
+
+.qc-u450-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 9999px;
+  border: 1px solid rgba(27, 143, 61, 0.16);
+  background: rgba(232, 245, 238, 0.78);
+  color: var(--color-primary-dark);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  flex-shrink: 0;
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 1px 2px rgba(12, 69, 30, 0.04);
+  transition:
+    transform 0.38s var(--qc-spring),
+    background-color 0.22s var(--qc-ease),
+    border-color 0.22s var(--qc-ease),
+    color 0.22s var(--qc-ease),
+    box-shadow 0.26s var(--qc-ease);
+}
+
+.qc-u450-chip::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, var(--color-primary), var(--color-primary-mid));
+  opacity: 0;
+  transition: opacity 0.24s var(--qc-ease);
+  z-index: 0;
+}
+
+.qc-u450-chip::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.32) 50%,
+    transparent 80%
+  );
+  transform: translateX(-130%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.qc-u450-chip > span {
+  position: relative;
+  z-index: 2;
+}
+
+@media (hover: hover) {
+  .qc-u450-chip:hover {
+    transform: translateY(-2px);
+    border-color: transparent;
+    color: #ffffff;
+    box-shadow: 0 8px 18px -6px rgba(27, 143, 61, 0.44);
+  }
+
+  .qc-u450-chip:hover::before {
+    opacity: 1;
+  }
+
+  .qc-u450-chip:hover::after {
+    transform: translateX(130%);
+    transition: transform 0.6s var(--qc-ease);
+  }
+}
+
+.qc-u450-chip:active {
+  transform: translateY(0) scale(0.95);
+  transition-duration: 0.1s;
+}
+
+.qc-u450-chip:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  background: var(--color-primary-light);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qc-u450,
+  .qc-u450 *,
+  .qc-u450 *::before,
+  .qc-u450 *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
