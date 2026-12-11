@@ -3,7 +3,6 @@ import type { ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/auth-context';
 import {
-  BookOpen,
   LayoutDashboard,
   Users,
   Database,
@@ -32,6 +31,7 @@ const AdminLayout = ({ children }: { children: ReactNode }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [passwordToast, setPasswordToast] = useState<string | null>(null);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const isEmbed = window.self !== window.top;
 
@@ -77,7 +77,9 @@ const AdminLayout = ({ children }: { children: ReactNode }) => {
       >
         <div className="flex items-center justify-between gap-2.5 px-4 py-5 border-b border-white/15 text-white">
           <div className="flex items-center gap-2.5 min-w-0">
-            <BookOpen size={20} aria-hidden="true" className="shrink-0" />
+            <div className="w-8 h-8 rounded-lg bg-white/95 p-1 flex items-center justify-center shrink-0 shadow-sm">
+              <img src="/logo.png" alt="QuizChat" className="w-full h-full object-contain" />
+            </div>
             <div className="min-w-0">
               <div className="text-sm font-bold truncate">QuizChat</div>
               <div className="text-[11px] text-emerald-100/90 mt-0.5 truncate">Bảng điều khiển</div>
@@ -150,13 +152,20 @@ const AdminLayout = ({ children }: { children: ReactNode }) => {
             </button>
             <button
               type="button"
-              onClick={() => {
-                logout();
-                navigate('/login');
+              disabled={isLoggingOut}
+              onClick={async () => {
+                if (isLoggingOut) return;
+                setIsLoggingOut(true);
+                try {
+                  await logout();
+                  navigate('/login', { replace: true });
+                } finally {
+                  setIsLoggingOut(false);
+                }
               }}
               aria-label="Đăng xuất"
               title="Đăng xuất"
-              className="w-9 h-9 rounded-lg flex items-center justify-center text-emerald-100/90 hover:text-white hover:bg-white/10 transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+              className="w-9 h-9 rounded-lg flex items-center justify-center text-emerald-100/90 hover:text-white hover:bg-white/10 disabled:opacity-50 transition-colors shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
             >
               <LogOut size={15} aria-hidden="true" />
             </button>
@@ -180,7 +189,7 @@ const AdminLayout = ({ children }: { children: ReactNode }) => {
           </button>
 
           <div className="flex items-center gap-2 text-primary font-bold text-[15px] min-w-0">
-            <BookOpen size={17} aria-hidden="true" className="shrink-0" />
+            <img src="/logo.png" alt="QuizChat" className="w-6 h-6 object-contain shrink-0" />
             <span className="truncate">QuizChat</span>
             <span className="text-[10px] bg-primary-light text-primary-dark px-2 py-0.5 rounded-full font-semibold tracking-wide whitespace-nowrap">
               QUẢN TRỊ

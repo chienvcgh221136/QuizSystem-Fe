@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import api from '../../api/client';
 import { examResultsApi, type SaveAnswerPayload } from '../../api/services';
 import { ConfirmDialog, Toast } from '../../components/ui';
 import {
@@ -10,7 +11,12 @@ import {
   CheckCircle,
   Bookmark,
   AlertCircle,
+  AlertTriangle,
   RefreshCw,
+  Layers,
+  Maximize2,
+  X,
+  ZoomIn,
 } from 'lucide-react';
 import { getImageUrl } from '../../utils/imageUrl';
 
@@ -47,10 +53,12 @@ interface FlushResult {
 }
 
 const AUTOSAVE_DEBOUNCE_MS = 250;
+const pendingExitTimers = new Map<number, number>();
 
 const ExamTaking: React.FC = () => {
   const { resultId } = useParams<{ resultId: string; examId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const [exam, setExam] = useState<ExamInfo | null>(null);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [answers, setAnswers] = useState<Record<number, string>>({});
@@ -60,17 +68,27 @@ const ExamTaking: React.FC = () => {
   const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
+  const [tabLeaveWarningOpen, setTabLeaveWarningOpen] = useState(false);
+  const [exitCount, setExitCount] = useState(0);
+  const [forcedExitSubmitted, setForcedExitSubmitted] = useState(false);
   const [autoSubmitError, setAutoSubmitError] = useState('');
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
   const [saveErrorMessage, setSaveErrorMessage] = useState('');
   const [toast, setToast] = useState<{ message: string; variant: 'error' | 'warning' | 'info' } | null>(null);
   const [currentQ, setCurrentQ] = useState(0);
+  const [viewMode, setViewMode] = useState<'all' | 'focus'>('all');
+  const [gridFilter, setGridFilter] = useState<'all' | 'unanswered' | 'flagged'>('all');
+  const [mobileGridOpen, setMobileGridOpen] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const questionRefs = useRef<(HTMLElement | null)[]>([]);
-  const sidebarRef = useRef<HTMLElement | null>(null);
   const answersRef = useRef(answers);
   const submittingRef = useRef(false);
+  const exitInFlightRef = useRef(false);
+  const lastExitSentAtRef = useRef(0);
+  const beforeUnloadAtRef = useRef(0);
+  const examLoadedRef = useRef(false);
   const [timeExpired, setTimeExpired] = useState(false);
   const timeExpiredRef = useRef(false);
 
@@ -436,6 +454,9 @@ const ExamTaking: React.FC = () => {
         setSaveStatus(Object.keys(restoredAnswers).length > 0 ? 'saved' : 'idle');
         setSaveErrorMessage('');
 
+        const serverExitCount = typeof data.exitCount === 'number' ? data.exitCount : 0;
+        setExitCount(serverExitCount);
+
         const remaining = typeof data.remainingSeconds === 'number' ? Math.max(0, data.remainingSeconds) : 0;
         setTimeLeft(remaining);
 
@@ -449,7 +470,18 @@ const ExamTaking: React.FC = () => {
           setSessionExpiredNotice(false);
         }
 
+        examLoadedRef.current = true;
         setLoadError('');
+
+        if (serverExitCount >= 1) {
+          const navState = location.state as { fromLoginRedirect?: boolean } | null;
+          setToast({
+            variant: 'warning',
+            message: navState?.fromLoginRedirect
+              ? 'Bạn đã thoát khỏi bài thi 1 lần trước đó. Vui lòng giữ nguyên trên tab thi — rời khỏi tab hoặc thoát thêm lần nữa sẽ bị cưỡng chế nộp bài!'
+              : 'Cảnh báo: Bạn đã thoát bài thi 1 lần. Nếu rời tab hoặc thoát thêm lần nữa, hệ thống sẽ cưỡng chế nộp bài!',
+          });
+        }
       } catch (e: unknown) {
         console.error(e);
         if (isMounted && !isMounted()) return;
@@ -468,7 +500,7 @@ const ExamTaking: React.FC = () => {
         if (!isMounted || isMounted()) setLoading(false);
       }
     },
-    [resultId, navigate]
+    [resultId, navigate, location.state]
   );
 
   useEffect(() => {
@@ -534,20 +566,260 @@ const ExamTaking: React.FC = () => {
     return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, []);
 
+  // Theo dõi rời khỏi tab / chuyển cửa sổ / đóng tab / tải lại trang / bấm Back
+  useEffect(() => {
+    const numericResultId = Number(resultId);
+    if (!Number.isFinite(numericResultId) || numericResultId <= 0) return;
+
+    // Nếu là remount (React StrictMode), hủy timer thoát pending
+    const existingTimer = pendingExitTimers.get(numericResultId);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+      pendingExitTimers.delete(numericResultId);
+    }
+
+    let blurTimer: number | null = null;
+
+    const canTrackExit = () =>
+      examLoadedRef.current &&
+      !loading &&
+      !loadError &&
+      !submittingRef.current &&
+      !timeExpiredRef.current &&
+      !sessionBlockedRef.current;
+
+    const buildAnswersPayload = (): SaveAnswerPayload[] =>
+      Object.entries(answersRef.current).map(([qId, opt]) => ({
+        questionId: Number(qId),
+        selectedOption: opt,
+      }));
+
+    const sendExitKeepalive = () => {
+      if (!canTrackExit() || exitInFlightRef.current) return;
+      const now = Date.now();
+      if (now - lastExitSentAtRef.current < 1500) return;
+      lastExitSentAtRef.current = now;
+
+      const token = localStorage.getItem('token');
+      if (!token) return;
+
+      const baseURL = (api.defaults.baseURL || 'http://localhost:5288/api').replace(/\/$/, '');
+      try {
+        void fetch(`${baseURL}/ExamResults/${numericResultId}/exit`, {
+          method: 'POST',
+          keepalive: true,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ answers: buildAnswersPayload() }),
+        });
+      } catch {
+        // Bỏ qua lỗi mạng khi tab đang đóng
+      }
+    };
+
+    const recordAsyncExit = async () => {
+      if (!canTrackExit() || exitInFlightRef.current) return;
+      const now = Date.now();
+      if (now - lastExitSentAtRef.current < 1500) return;
+      lastExitSentAtRef.current = now;
+      exitInFlightRef.current = true;
+
+      try {
+        const res = await examResultsApi.exitExam(numericResultId, buildAnswersPayload());
+        if (!mountedRef.current) return;
+        const data = res.data;
+
+        if (data.forcedSubmit || data.alreadyCompleted) {
+          submittingRef.current = true;
+          if (timerRef.current) clearInterval(timerRef.current);
+          setTabLeaveWarningOpen(false);
+          setForcedExitSubmitted(true);
+          window.setTimeout(() => {
+            navigate(`/user/result/${numericResultId}`, {
+              replace: true,
+              state: { forcedExitSubmit: true },
+            });
+          }, 2000);
+          return;
+        }
+
+        setExitCount(data.exitCount);
+        setTabLeaveWarningOpen(true);
+      } catch {
+        // Giữ nguyên phiên thi nếu lỗi kết nối mạng
+      } finally {
+        exitInFlightRef.current = false;
+      }
+    };
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (canTrackExit() && endTimeRef.current > Date.now()) {
+        beforeUnloadAtRef.current = Date.now();
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void recordAsyncExit();
+      }
+    };
+
+    const handleWindowBlur = () => {
+      if (blurTimer !== null) {
+        window.clearTimeout(blurTimer);
+      }
+      blurTimer = window.setTimeout(() => {
+        blurTimer = null;
+        if (!canTrackExit()) return;
+        if (document.visibilityState !== 'visible') return;
+        if (document.hasFocus()) return;
+        // Bỏ qua nếu blur do trình duyệt vừa mở popup xác nhận beforeunload
+        if (Date.now() - beforeUnloadAtRef.current < 2500) return;
+        void recordAsyncExit();
+      }, 250);
+    };
+
+    const handleWindowFocus = () => {
+      if (blurTimer !== null) {
+        window.clearTimeout(blurTimer);
+        blurTimer = null;
+      }
+    };
+
+    const handlePageHide = () => {
+      sendExitKeepalive();
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('focus', handleWindowFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      if (blurTimer !== null) {
+        window.clearTimeout(blurTimer);
+      }
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('focus', handleWindowFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+
+      if (canTrackExit()) {
+        const timerId = window.setTimeout(() => {
+          pendingExitTimers.delete(numericResultId);
+          sendExitKeepalive();
+        }, 120);
+        pendingExitTimers.set(numericResultId, timerId);
+      }
+    };
+  }, [resultId, loading, loadError, navigate]);
+
   const formatTime = (s: number) => {
     const m = Math.floor(s / 60);
     const sec = s % 60;
     return `${m.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}`;
   };
 
-  const scrollToQ = (idx: number) => {
-    setCurrentQ(idx);
-    questionRefs.current[idx]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  };
+  const scrollToQ = useCallback(
+    (idx: number) => {
+      setCurrentQ(idx);
+      setMobileGridOpen(false);
+      if (viewMode === 'all') {
+        requestAnimationFrame(() => {
+          questionRefs.current[idx]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [viewMode]
+  );
 
-  const toggleFlag = (questionId: number) => {
+  const toggleFlag = useCallback((questionId: number) => {
     setFlagged((prev) => ({ ...prev, [questionId]: !prev[questionId] }));
-  };
+  }, []);
+
+  // Keyboard shortcuts: A/B/C/D or 1/2/3/4, ArrowLeft/ArrowRight, F to flag, Escape for lightbox
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (lightboxImage) {
+          setLightboxImage(null);
+          return;
+        }
+        if (mobileGridOpen) {
+          setMobileGridOpen(false);
+          return;
+        }
+      }
+
+      if (showSubmitConfirm || lightboxImage || timeExpired || submitting || loading || questions.length === 0) {
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+      const activeQ = questions[currentQ];
+      if (!activeQ) return;
+
+      const optMap: Record<string, 'A' | 'B' | 'C' | 'D'> = {
+        a: 'A',
+        '1': 'A',
+        b: 'B',
+        '2': 'B',
+        c: 'C',
+        '3': 'C',
+        d: 'D',
+        '4': 'D',
+      };
+
+      const mappedOpt = optMap[key];
+      if (mappedOpt) {
+        const val = activeQ[`option${mappedOpt}` as keyof Question] as string | null | undefined;
+        if (typeof val === 'string' && val.trim().length > 0) {
+          e.preventDefault();
+          handleSelectOption(activeQ.questionId, mappedOpt, currentQ);
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        scrollToQ(Math.max(0, currentQ - 1));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        scrollToQ(Math.min(questions.length - 1, currentQ + 1));
+      } else if (key === 'f') {
+        e.preventDefault();
+        toggleFlag(activeQ.questionId);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    currentQ,
+    questions,
+    showSubmitConfirm,
+    lightboxImage,
+    mobileGridOpen,
+    timeExpired,
+    submitting,
+    loading,
+    handleSelectOption,
+    scrollToQ,
+    toggleFlag,
+  ]);
 
   if (loading) {
     return (
@@ -616,6 +888,38 @@ const ExamTaking: React.FC = () => {
         </div>
       )}
 
+      {/* Overlay cưỡng chế nộp bài do thoát lần 2 */}
+      {forcedExitSubmitted && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Thông báo cưỡng chế nộp bài"
+          className="fixed inset-0 z-[999] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="bg-surface-card rounded-3xl p-8 sm:p-10 flex flex-col items-center gap-5 shadow-2xl text-center max-w-sm w-full animate-bounce-in">
+            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-red-100 flex items-center justify-center">
+              <AlertTriangle size={36} className="text-red-600" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 mb-1.5">
+                Cưỡng chế nộp bài!
+              </h2>
+              <p className="text-slate-600 text-sm leading-relaxed">
+                Bạn đã thoát khỏi bài thi lần thứ 2. Hệ thống đã tự động nộp bài và chấm điểm.
+                <br />
+                Đang chuyển đến trang kết quả...
+              </p>
+            </div>
+            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-red-500 rounded-full animate-[shrink_2s_linear_forwards]"
+                style={{ width: '100%' }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Overlay hết giờ */}
       {timeExpired && (
         <div
@@ -664,9 +968,7 @@ const ExamTaking: React.FC = () => {
       {/* Top Navbar */}
       <header className="h-16 bg-surface-card border-b border-surface-border sticky top-0 z-40 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 shadow-sm">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center shrink-0">
-            <CheckCircle className="text-white" size={18} aria-hidden="true" />
-          </div>
+          <img src="/logo.png" alt="QuizChat" className="w-8 h-8 object-contain shrink-0" />
           <span className="font-extrabold text-lg sm:text-xl text-primary truncate">QuizChat</span>
         </div>
 
@@ -686,7 +988,7 @@ const ExamTaking: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => sidebarRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            onClick={() => setMobileGridOpen(true)}
             className="lg:hidden px-3 py-1.5 rounded-full border border-surface-border bg-surface-card text-xs font-bold text-slate-700 hover:bg-surface-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             Câu hỏi ({answeredCount}/{questions.length})
@@ -743,15 +1045,74 @@ const ExamTaking: React.FC = () => {
         {/* Main Content */}
         <main className="flex-1 min-w-0 flex flex-col gap-6 sm:gap-8">
           {/* Header */}
-          <div className="bg-surface-card p-5 sm:p-6 rounded-2xl border border-surface-border shadow-sm">
-            <h1 className="text-xl sm:text-2xl lg:text-3xl font-black text-slate-900 mb-1 break-words">
-              {exam.title}
-            </h1>
-            <p className="text-xs sm:text-sm font-semibold text-slate-500 flex flex-wrap items-center gap-2 uppercase tracking-wide">
-              Chủ đề:{' '}
-              <span className="text-slate-700">{exam.description || exam.category}</span>
-            </p>
+          <div
+            style={{ viewTransitionName: 'exam-card-morph' }}
+            className="bg-surface-card p-5 sm:p-6 rounded-2xl border border-surface-border shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          >
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl lg:text-3xl font-black text-slate-900 mb-1 break-words">
+                {exam.title}
+              </h1>
+              <p className="text-xs sm:text-sm font-semibold text-slate-500 flex flex-wrap items-center gap-2 uppercase tracking-wide">
+                Chủ đề:{' '}
+                <span className="text-slate-700">{exam.description || exam.category}</span>
+              </p>
+            </div>
+
+            {questions.length > 1 && (
+              <div
+                role="group"
+                aria-label="Chế độ hiển thị câu hỏi"
+                className="inline-flex items-center p-1 rounded-xl bg-surface-muted border border-surface-border shrink-0 self-start sm:self-center"
+              >
+                <button
+                  type="button"
+                  onClick={() => setViewMode('all')}
+                  aria-pressed={viewMode === 'all'}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                    viewMode === 'all'
+                      ? 'bg-surface-card text-primary shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Layers size={14} aria-hidden="true" />
+                  Xem tất cả
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('focus')}
+                  aria-pressed={viewMode === 'focus'}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                    viewMode === 'focus'
+                      ? 'bg-surface-card text-primary shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Maximize2 size={14} aria-hidden="true" />
+                  Tập trung (1 câu)
+                </button>
+              </div>
+            )}
           </div>
+
+          {exitCount >= 1 && (
+            <div
+              role="alert"
+              className="flex items-start gap-3 rounded-2xl border-2 border-amber-400 bg-amber-50 p-4 text-sm text-amber-950 shadow-sm"
+            >
+              <AlertTriangle size={20} className="mt-0.5 shrink-0 text-amber-600" aria-hidden="true" />
+              <div>
+                <p className="font-extrabold">
+                  Cảnh báo: Bạn đã thoát khỏi màn hình bài thi 1/1 lần cho phép!
+                </p>
+                <p className="text-xs text-amber-900 mt-0.5 leading-relaxed">
+                  Vui lòng ở yên trong tab bài thi này cho đến khi nộp bài. Nếu chuyển tab, mở cửa sổ khác,
+                  đóng tab hoặc tải lại trang thêm lần nữa, hệ thống sẽ{' '}
+                  <strong>cưỡng chế nộp bài thi ngay lập tức</strong>.
+                </p>
+              </div>
+            </div>
+          )}
 
           {sessionExpiredNotice && (
             <div
@@ -791,7 +1152,10 @@ const ExamTaking: React.FC = () => {
             </div>
           ) : (
             <div className="flex flex-col gap-5 sm:gap-6">
-              {questions.map((q, idx) => {
+              {(viewMode === 'focus'
+                ? questions.slice(currentQ, currentQ + 1).map((q) => ({ q, idx: currentQ }))
+                : questions.map((q, idx) => ({ q, idx }))
+              ).map(({ q, idx }) => {
                 const selected = answers[q.questionId];
                 const isFlagged = !!flagged[q.questionId];
                 return (
@@ -847,13 +1211,26 @@ const ExamTaking: React.FC = () => {
                       </h2>
 
                       {q.imageUrl && (
-                        <div className="rounded-xl overflow-hidden border border-surface-border bg-surface-bg">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightboxImage({
+                              src: getImageUrl(q.imageUrl)!,
+                              alt: `Hình minh họa câu ${idx + 1}`,
+                            })
+                          }
+                          aria-label={`Phóng to hình minh họa câu ${idx + 1}`}
+                          className="group relative rounded-xl overflow-hidden border border-surface-border bg-surface-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                        >
                           <img
                             src={getImageUrl(q.imageUrl)!}
                             alt={`Hình minh họa câu ${idx + 1}`}
                             className="w-full object-contain max-h-72"
                           />
-                        </div>
+                          <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-lg bg-slate-900/75 px-2.5 py-1 text-[11px] font-semibold text-white opacity-90 group-hover:opacity-100 transition-opacity">
+                            <ZoomIn size={13} aria-hidden="true" /> Phóng to
+                          </span>
+                        </button>
                       )}
 
                       <div
@@ -913,33 +1290,37 @@ const ExamTaking: React.FC = () => {
 
           {/* Navigation */}
           {questions.length > 0 && (
-            <div className="flex flex-wrap justify-between items-center gap-3 py-2 sm:py-4">
-              <button
-                type="button"
-                onClick={() => scrollToQ(Math.max(0, currentQ - 1))}
-                disabled={currentQ === 0}
-                className="flex items-center gap-2 px-4 sm:px-6 py-2.5 sm:py-3 rounded-xl border border-surface-border bg-surface-card text-sm font-bold text-slate-700 hover:border-primary hover:text-primary transition-all disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-              >
-                <ChevronLeft size={18} aria-hidden="true" /> Câu trước
-              </button>
-              <div className="text-xs font-bold text-slate-600 tracking-wider uppercase">
-                Câu {currentQ + 1} / {questions.length}
+            <div className="flex flex-col gap-2 py-2 sm:py-4">
+              <div className="flex flex-wrap justify-between items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => scrollToQ(Math.max(0, currentQ - 1))}
+                  disabled={currentQ === 0}
+                  className="flex items-center gap-2 px-4 sm:px-6 py-2.5 sm:py-3 rounded-xl border border-surface-border bg-surface-card text-sm font-bold text-slate-700 hover:border-primary hover:text-primary transition-all disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                >
+                  <ChevronLeft size={18} aria-hidden="true" /> Câu trước
+                </button>
+                <div className="text-xs font-bold text-slate-600 tracking-wider uppercase">
+                  Câu {currentQ + 1} / {questions.length}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => scrollToQ(Math.min(questions.length - 1, currentQ + 1))}
+                  disabled={currentQ === questions.length - 1}
+                  className="flex items-center gap-2 px-4 sm:px-6 py-2.5 sm:py-3 rounded-xl bg-primary text-white text-sm font-bold shadow-sm hover:bg-primary-dark transition-all disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                >
+                  Câu tiếp <ChevronRight size={18} aria-hidden="true" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => scrollToQ(Math.min(questions.length - 1, currentQ + 1))}
-                disabled={currentQ === questions.length - 1}
-                className="flex items-center gap-2 px-4 sm:px-6 py-2.5 sm:py-3 rounded-xl bg-primary text-white text-sm font-bold shadow-sm hover:bg-primary-dark transition-all disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-              >
-                Câu tiếp <ChevronRight size={18} aria-hidden="true" />
-              </button>
+              <p className="hidden lg:block text-center text-[11px] text-slate-400 font-medium">
+                Phím tắt: <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">A–D</kbd> hoặc <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">1–4</kbd> chọn đáp án · <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">←</kbd> <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">→</kbd> chuyển câu · <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">F</kbd> đánh dấu xem lại
+              </p>
             </div>
           )}
         </main>
 
         {/* Sidebar */}
         <aside
-          ref={sidebarRef}
           aria-label="Thông tin thời gian và danh sách câu hỏi"
           className="w-full lg:w-[340px] shrink-0 flex flex-col gap-5 lg:sticky lg:top-24 h-fit"
         >
@@ -981,7 +1362,7 @@ const ExamTaking: React.FC = () => {
 
           {/* Question Grid Card */}
           <div className="bg-surface-card p-5 sm:p-6 rounded-2xl border border-surface-border shadow-sm">
-            <div className="flex justify-between items-center mb-4">
+            <div className="flex justify-between items-center mb-3">
               <h2 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider">
                 Danh sách câu hỏi
               </h2>
@@ -989,11 +1370,33 @@ const ExamTaking: React.FC = () => {
                 Đã làm {answeredCount}/{questions.length}
               </span>
             </div>
+            <div className="flex flex-wrap items-center gap-1.5 mb-3.5">
+              {[
+                { key: 'all', label: `Tất cả (${questions.length})` },
+                { key: 'unanswered', label: `Chưa làm (${unansweredCount})` },
+                { key: 'flagged', label: `Xem lại (${flaggedCount})` },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setGridFilter(tab.key as 'all' | 'unanswered' | 'flagged')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                    gridFilter === tab.key
+                      ? 'bg-primary text-white'
+                      : 'bg-surface-muted text-slate-600 hover:bg-slate-200/70'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
             <div className="grid grid-cols-5 sm:grid-cols-8 lg:grid-cols-5 gap-2">
               {questions.map((q, idx) => {
                 const isAnswered = !!answers[q.questionId];
                 const isActive = currentQ === idx;
                 const isFlagged = !!flagged[q.questionId];
+                if (gridFilter === 'unanswered' && isAnswered) return null;
+                if (gridFilter === 'flagged' && !isFlagged) return null;
                 return (
                   <button
                     key={q.questionId}
@@ -1095,6 +1498,120 @@ const ExamTaking: React.FC = () => {
         </aside>
       </div>
 
+      {/* Mobile Bottom Sheet for Question Grid */}
+      {mobileGridOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Bảng câu hỏi"
+          className="lg:hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end"
+          onClick={() => setMobileGridOpen(false)}
+        >
+          <div
+            className="w-full max-h-[82vh] bg-surface-card rounded-t-3xl p-5 flex flex-col gap-4 overflow-y-auto shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider">
+                  Danh sách câu hỏi
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Đã làm {answeredCount}/{questions.length} · Đánh dấu {flaggedCount}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileGridOpen(false)}
+                aria-label="Đóng bảng câu hỏi"
+                className="w-9 h-9 rounded-xl border border-surface-border flex items-center justify-center text-slate-600 hover:bg-surface-muted"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { key: 'all', label: `Tất cả (${questions.length})` },
+                { key: 'unanswered', label: `Chưa làm (${unansweredCount})` },
+                { key: 'flagged', label: `Xem lại (${flaggedCount})` },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setGridFilter(tab.key as 'all' | 'unanswered' | 'flagged')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+                    gridFilter === tab.key
+                      ? 'bg-primary text-white'
+                      : 'bg-surface-muted text-slate-600'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-5 sm:grid-cols-8 gap-2">
+              {questions.map((q, idx) => {
+                const isAnswered = !!answers[q.questionId];
+                const isActive = currentQ === idx;
+                const isFlagged = !!flagged[q.questionId];
+                if (gridFilter === 'unanswered' && isAnswered) return null;
+                if (gridFilter === 'flagged' && !isFlagged) return null;
+                return (
+                  <button
+                    key={q.questionId}
+                    type="button"
+                    onClick={() => scrollToQ(idx)}
+                    className={`relative aspect-square rounded-lg text-xs font-bold transition-all border-2 ${
+                      isAnswered
+                        ? 'bg-primary border-primary text-white shadow-sm'
+                        : isActive
+                          ? 'border-primary text-primary-dark bg-primary-light'
+                          : 'border-surface-border text-slate-600 bg-surface-card'
+                    }`}
+                  >
+                    {idx + 1 < 10 ? `0${idx + 1}` : idx + 1}
+                    {isFlagged && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 border border-white"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox Image Modal */}
+      {lightboxImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xem ảnh kích thước lớn"
+          className="fixed inset-0 z-[70] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setLightboxImage(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxImage(null)}
+            aria-label="Đóng ảnh"
+            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
+          >
+            <X size={20} aria-hidden="true" />
+          </button>
+          <img
+            src={lightboxImage.src}
+            alt={lightboxImage.alt}
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[88vh] object-contain rounded-xl shadow-2xl bg-white"
+          />
+        </div>
+      )}
+
       <ConfirmDialog
         isOpen={showSubmitConfirm}
         onClose={() => !submitting && setShowSubmitConfirm(false)}
@@ -1110,6 +1627,11 @@ const ExamTaking: React.FC = () => {
                 Còn {unansweredCount} câu hỏi chưa được trả lời.
               </p>
             )}
+            {flaggedCount > 0 && (
+              <p className="text-amber-700 font-medium">
+                Có {flaggedCount} câu hỏi đang được đánh dấu xem lại.
+              </p>
+            )}
             <p>Sau khi nộp, bạn không thể chỉnh sửa câu trả lời.</p>
           </div>
         }
@@ -1118,6 +1640,40 @@ const ExamTaking: React.FC = () => {
         variant={unansweredCount > 0 ? 'warning' : 'primary'}
         loading={submitting}
       />
+
+      {/* Cảnh báo vi phạm rời tab/màn hình thi lần 1 */}
+      {tabLeaveWarningOpen && !forcedExitSubmitted && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Cảnh báo rời khỏi màn hình thi"
+          className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="bg-surface-card border border-amber-300 rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl flex flex-col items-center text-center gap-4 animate-bounce-in">
+            <div className="w-14 h-14 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center">
+              <AlertTriangle size={28} aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="text-lg sm:text-xl font-black text-slate-900 mb-1.5">
+                Cảnh báo rời khỏi màn hình thi (Lần 1/1)
+              </h2>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Hệ thống ghi nhận bạn vừa chuyển sang tab khác hoặc rời khỏi màn hình làm bài.
+                <br />
+                Bạn chỉ được phép vi phạm tối đa <strong>1 lần</strong>. Nếu tiếp tục thoát khỏi tab
+                hoặc màn hình thi lần thứ 2, bài thi sẽ bị <strong>cưỡng chế nộp ngay lập tức</strong>.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTabLeaveWarningOpen(false)}
+              className="w-full py-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+            >
+              Tôi đã hiểu, tiếp tục làm bài
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

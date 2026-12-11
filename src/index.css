@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300..900&display=swap');
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -15,6 +15,13 @@
   --color-text-main: #0f172a;
   --color-text-secondary: #475569;
   --color-text-muted: #64748b;
+  --motion-carousel-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --motion-carousel-duration: 260ms;
+  --motion-card-duration: 150ms;
+  --motion-press-duration: 110ms;
+  --motion-pagination-duration: 220ms;
+  --brand-green: #15803d;
+  --brand-green-hover: #166534;
 }
 
 @layer base {
@@ -55,6 +62,119 @@
   }
   .slide-in-from-bottom-5 {
     --qc-enter-translate-y: 1.25rem;
+  }
+}
+
+/* Infinite Marquee cho Đề thi sẵn có */
+.exam-marquee {
+  overflow: hidden;
+  width: 100%;
+  padding: 6px 0 12px;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black 5%,
+    black 95%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black 5%,
+    black 95%,
+    transparent 100%
+  );
+}
+
+.exam-marquee-inner {
+  display: flex;
+  width: max-content;
+  animation: exam-marquee var(--marquee-duration, 24s) linear infinite;
+}
+
+.exam-marquee:hover .exam-marquee-inner,
+.exam-marquee:focus-within .exam-marquee-inner {
+  animation-play-state: paused;
+}
+
+.exam-marquee-group {
+  display: flex;
+  align-items: stretch;
+  gap: 1rem;
+  padding-right: 1rem;
+}
+
+.exam-marquee-card {
+  width: 272px;
+  flex: none;
+  contain: content;
+  transition: transform var(--motion-card-duration) var(--motion-carousel-ease),
+    border-color var(--motion-card-duration) ease;
+}
+
+@media (min-width: 640px) {
+  .exam-marquee-card {
+    width: 288px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .exam-marquee-card {
+    width: 296px;
+  }
+}
+
+@keyframes exam-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .exam-marquee {
+    overflow-x: auto;
+    -webkit-mask-image: none;
+    mask-image: none;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+  .exam-marquee::-webkit-scrollbar {
+    display: none;
+  }
+  .exam-marquee-inner {
+    animation: none;
+  }
+  .exam-marquee-group[aria-hidden="true"] {
+    display: none;
+  }
+  .exam-marquee-card {
+    scroll-snap-align: start;
+  }
+}
+
+.exam-carousel-action {
+  transition: transform var(--motion-press-duration) var(--motion-carousel-ease),
+    background-color 120ms ease;
+}
+
+.exam-carousel-action:active {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-group(exam-card-morph) {
+    animation-duration: 280ms;
+    animation-timing-function: var(--motion-carousel-ease);
+  }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .exam-marquee-card:hover {
+    transform: translateY(-3px);
+    border-color: #bbf7d0;
   }
 }
 

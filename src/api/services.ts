@@ -9,6 +9,8 @@ export interface ChangePasswordPayload {
 export const authApi = {
   login: (username: string, password: string) =>
     api.post('/Auth/login', { username, password }),
+  logout: () =>
+    api.post<{ message: string }>('/Auth/logout', undefined, { timeout: 5000 }),
   changePassword: (data: ChangePasswordPayload) =>
     api.post<{ message: string }>('/Auth/change-password', data),
 };
@@ -310,11 +312,45 @@ export interface WrongQuestionsQueryParams {
   category?: string;
 }
 
+export interface ActiveExamSession {
+  resultId: number;
+  examId: number;
+  examTitle?: string | null;
+  exitCount: number;
+  remainingSeconds: number;
+}
+
+export interface ActiveExamSessionResponse {
+  hasActiveSession: boolean;
+  resultId?: number;
+  examId?: number;
+  examTitle?: string | null;
+  exitCount?: number;
+  remainingSeconds?: number;
+}
+
+export interface ExamExitResponse {
+  forcedSubmit: boolean;
+  alreadyCompleted?: boolean;
+  exitCount: number;
+  remainingExits: number;
+  resultId: number;
+  status: string;
+  score?: number;
+  maxScore?: number;
+  percentage?: number | null;
+  passed?: boolean | null;
+  message: string;
+}
+
 export const examResultsApi = {
   start: (examId: number) => api.post('/ExamResults/start', { examId }),
+  getActiveSession: () => api.get<ActiveExamSessionResponse>('/ExamResults/active-session'),
   getSession: (resultId: number) => api.get(`/ExamResults/${resultId}/session`),
   saveAnswers: (resultId: number, answers: SaveAnswerPayload[]) =>
     api.put(`/ExamResults/${resultId}/answers`, { answers }),
+  exitExam: (resultId: number, answers?: SaveAnswerPayload[]) =>
+    api.post<ExamExitResponse>(`/ExamResults/${resultId}/exit`, { answers: answers ?? [] }),
   submit: (resultId: number, answers: object[]) =>
     api.post(`/ExamResults/${resultId}/submit`, { answers }),
   getResult: (resultId: number) => api.get(`/ExamResults/${resultId}`),

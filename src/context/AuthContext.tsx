@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { authApi } from '../api/services';
+import { authApi, type ActiveExamSession } from '../api/services';
 import { AuthContext } from './auth-context';
-import type { User } from './auth-context';
+import type { LoginOptions, LoginResult, User } from './auth-context';
 
 interface AuthState {
   token: string | null;
@@ -115,6 +115,7 @@ const resolveInitialAuthState = (): AuthState => {
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [authState, setAuthState] = useState<AuthState>(resolveInitialAuthState);
+  const logoutPromiseRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
@@ -150,6 +151,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           : parseStoredUser(JSON.stringify(data.user));
       if (!nextUser) return;
 
+      clearUserChatSessionStorage();
       localStorage.setItem('token', data.token);
       localStorage.setItem('user', JSON.stringify(nextUser));
       setAuthState({ token: data.token, user: nextUser });
@@ -159,19 +161,58 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return () => window.removeEventListener('message', handleMessage);
   }, []);
 
-  const login = async (username: string, password: string): Promise<User> => {
+  const login = async (
+    username: string,
+    password: string,
+    options?: LoginOptions
+  ): Promise<LoginResult> => {
     const res = await authApi.login(username.trim(), password);
-    const { token: nextToken, user: nextUser } = res.data as { token: string; user: User };
+    const {
+      token: nextToken,
+      user: nextUser,
+      activeExamSession = null,
+    } = res.data as {
+      token: string;
+      user: User;
+      activeExamSession?: ActiveExamSession | null;
+    };
     clearUserChatSessionStorage();
     localStorage.setItem('token', nextToken);
     localStorage.setItem('user', JSON.stringify(nextUser));
-    setAuthState({ token: nextToken, user: nextUser });
-    return nextUser;
+
+    const commit = () => {
+      setAuthState({ token: nextToken, user: nextUser });
+    };
+
+    if (!options?.deferCommit) {
+      commit();
+    }
+
+    return { user: nextUser, activeExamSession, commit };
   };
 
   const logout = () => {
-    clearPersistedAuth();
-    setAuthState({ token: null, user: null });
+    if (logoutPromiseRef.current) {
+      return logoutPromiseRef.current;
+    }
+
+    const promise = (async () => {
+      const currentToken = localStorage.getItem('token');
+      try {
+        if (currentToken && !isTokenExpired(currentToken)) {
+          await authApi.logout();
+        }
+      } catch {
+        // Vẫn tiếp tục xóa phiên cục bộ nếu server không phản hồi hoặc token đã hết hiệu lực
+      } finally {
+        clearPersistedAuth();
+        setAuthState({ token: null, user: null });
+        logoutPromiseRef.current = null;
+      }
+    })();
+
+    logoutPromiseRef.current = promise;
+    return promise;
   };
 
   const { token, user } = authState;

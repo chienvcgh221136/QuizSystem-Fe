@@ -18,9 +18,10 @@ api.interceptors.response.use(
     const status = err.response?.status;
     const requestUrl = err.config?.url?.toLowerCase() ?? '';
     const isLoginRequest = requestUrl.includes('/auth/login');
+    const isLogoutRequest = requestUrl.includes('/auth/logout');
     const isChangePasswordRequest = requestUrl.includes('/auth/change-password');
 
-    if (status === 401 && !isLoginRequest && !isChangePasswordRequest) {
+    if (status === 401 && !isLoginRequest && !isLogoutRequest && !isChangePasswordRequest) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
       if (window.location.pathname !== '/login') {

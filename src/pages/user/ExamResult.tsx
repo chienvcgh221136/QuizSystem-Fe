@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   examResultsApi,
@@ -18,6 +18,10 @@ import {
   AlertCircle,
   Bot,
   RefreshCw,
+  BookOpen,
+  Timer,
+  X,
+  ZoomIn,
 } from 'lucide-react';
 
 interface ExamResultData {
@@ -35,6 +39,7 @@ interface ExamResultData {
     startTime?: string | null;
     submitTime: string | null;
     status?: string;
+    exitCount?: number;
   };
   summary: {
     totalQuestions?: number;
@@ -66,6 +71,8 @@ const ExamResult: React.FC = () => {
   const [result, setResult] = useState<ExamResultData | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [answerFilter, setAnswerFilter] = useState<'all' | 'wrong' | 'blank' | 'correct'>('all');
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
 
   const fetchResult = useCallback(
     async (isMounted?: () => boolean) => {
@@ -110,6 +117,17 @@ const ExamResult: React.FC = () => {
     setLoadError('');
     void fetchResult();
   };
+
+  const filteredAnswers = useMemo(() => {
+    const list = result?.answers ?? [];
+    return list.filter((a) => {
+      const isBlank = !a.selectedOption || String(a.selectedOption).trim() === '';
+      if (answerFilter === 'correct') return a.isCorrect;
+      if (answerFilter === 'blank') return !a.isCorrect && isBlank;
+      if (answerFilter === 'wrong') return !a.isCorrect && !isBlank;
+      return true;
+    });
+  }, [result, answerFilter]);
 
   if (loading) {
     return (
@@ -175,6 +193,23 @@ const ExamResult: React.FC = () => {
   const { percentage: pct, passed } = resolveAttemptMetrics(resultInfo);
   const statusBadge = resultInfo.status ? getAttemptStatusBadge(resultInfo.status) : null;
   const blankCount = summary.blank ?? 0;
+  const missedCount = summary.wrong + blankCount;
+
+  const durationMinutes =
+    resultInfo.startTime && resultInfo.submitTime
+      ? Math.max(
+        1,
+        Math.round(
+          (new Date(resultInfo.submitTime).getTime() - new Date(resultInfo.startTime).getTime()) /
+          60000
+        )
+      )
+      : null;
+
+  const scrollToQuestion = (questionId: number) => {
+    const el = document.getElementById(`result-q-${questionId}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
 
   return (
     <UserLayout>
@@ -190,18 +225,29 @@ const ExamResult: React.FC = () => {
         </div>
 
         {/* Score card */}
+        {(resultInfo.exitCount ?? 0) >= 2 && (
+          <div
+            role="status"
+            className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 shadow-sm"
+          >
+            <AlertCircle size={18} className="mt-0.5 shrink-0 text-amber-700" aria-hidden="true" />
+            <span>
+              Bài thi này đã được hệ thống <strong>cưỡng chế nộp tự động</strong> do bạn đã rời khỏi tab hoặc thoát khỏi màn hình thi lần thứ 2.
+            </span>
+          </div>
+        )}
+
         <section
           aria-label="Tổng kết điểm bài thi"
           className="bg-surface-card border border-surface-border rounded-2xl p-6 sm:p-10 flex flex-col items-center gap-3 text-center shadow-sm"
         >
           <div
-            className={`w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center ${
-              passed === null
-                ? 'bg-slate-100 text-slate-600'
-                : passed
-                  ? 'bg-emerald-50 text-emerald-600'
-                  : 'bg-red-50 text-red-600'
-            }`}
+            className={`w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center ${passed === null
+              ? 'bg-slate-100 text-slate-600'
+              : passed
+                ? 'bg-emerald-50 text-emerald-600'
+                : 'bg-red-50 text-red-600'
+              }`}
           >
             <Trophy size={34} aria-hidden="true" />
           </div>
@@ -209,9 +255,8 @@ const ExamResult: React.FC = () => {
             {resultInfo.examTitle}
           </h1>
           <div
-            className={`text-4xl sm:text-5xl font-black ${
-              passed === null ? 'text-slate-800' : passed ? 'text-primary' : 'text-red-600'
-            }`}
+            className={`text-4xl sm:text-5xl font-black ${passed === null ? 'text-slate-800' : passed ? 'text-primary' : 'text-red-600'
+              }`}
           >
             {resultInfo.score}/{resultInfo.maxScore}
           </div>
@@ -250,32 +295,112 @@ const ExamResult: React.FC = () => {
                   : '-'}
               </span>
             </div>
+            {durationMinutes !== null && (
+              <div className="flex items-center gap-1.5 font-medium">
+                <Timer size={16} className="text-slate-500" aria-hidden="true" />
+                <span>{durationMinutes} phút làm bài</span>
+              </div>
+            )}
           </div>
+
+          {missedCount > 0 && (
+            <button
+              type="button"
+              onClick={() => navigate('/user/wrong-questions')}
+              className="mt-3 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+            >
+              <BookOpen size={15} aria-hidden="true" />
+              Ôn tập ngay {missedCount} câu chưa đúng
+            </button>
+          )}
         </section>
 
         {/* Answer review */}
         <section aria-label="Chi tiết câu trả lời" className="flex flex-col gap-4">
-          <h2 className="text-lg font-extrabold text-slate-900">Xem lại bài làm</h2>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <h2 className="text-lg font-extrabold text-slate-900">Xem lại bài làm</h2>
+            {answers.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { key: 'all', label: `Tất cả (${answers.length})` },
+                  { key: 'wrong', label: `Sai (${summary.wrong})` },
+                  { key: 'blank', label: `Bỏ trống (${blankCount})` },
+                  { key: 'correct', label: `Đúng (${summary.correct})` },
+                ].map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() =>
+                      setAnswerFilter(opt.key as 'all' | 'wrong' | 'blank' | 'correct')
+                    }
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${answerFilter === opt.key
+                      ? 'bg-primary text-white shadow-sm'
+                      : 'bg-surface-muted text-slate-600 hover:bg-slate-200/70'
+                      }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Quick jump strip */}
+          {answers.length > 1 && (
+            <div className="bg-surface-card border border-surface-border rounded-2xl p-3.5 shadow-sm">
+              <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2">
+                Nhảy nhanh tới câu hỏi
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {answers.map((a, idx) => {
+                  const isBlank = !a.selectedOption || String(a.selectedOption).trim() === '';
+                  return (
+                    <button
+                      key={a.questionId}
+                      type="button"
+                      onClick={() => {
+                        if (answerFilter !== 'all') setAnswerFilter('all');
+                        setTimeout(() => scrollToQuestion(a.questionId), 50);
+                      }}
+                      className={`w-8 h-8 rounded-lg text-xs font-bold border transition-transform hover:scale-105 ${a.isCorrect
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                        : isBlank
+                          ? 'bg-slate-100 border-slate-300 text-slate-600'
+                          : 'bg-red-50 border-red-300 text-red-700'
+                        }`}
+                    >
+                      {a.questionOrder ?? idx + 1}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {answers.length === 0 ? (
             <div className="bg-surface-card border border-surface-border rounded-2xl p-8 text-center text-sm text-slate-600">
               Không có dữ liệu chi tiết câu trả lời.
             </div>
+          ) : filteredAnswers.length === 0 ? (
+            <div className="bg-surface-card border border-dashed border-surface-border rounded-2xl p-8 text-center text-sm text-slate-600">
+              Không có câu hỏi nào thuộc nhóm lọc này.
+            </div>
           ) : (
             <div className="flex flex-col gap-4">
-              {answers.map((a, idx) => {
+              {filteredAnswers.map((a, idx) => {
                 const isBlank = !a.selectedOption || String(a.selectedOption).trim() === '';
                 const imgSrc = a.imageUrl ? getImageUrl(String(a.imageUrl)) : null;
 
                 return (
                   <article
                     key={a.questionId}
-                    className={`bg-surface-card rounded-2xl border p-4 sm:p-5 border-surface-border border-l-4 ${
-                      a.isCorrect
-                        ? 'border-l-emerald-500'
-                        : isBlank
-                          ? 'border-l-slate-300'
-                          : 'border-l-red-500'
-                    }`}
+                    id={`result-q-${a.questionId}`}
+                    className={`bg-surface-card rounded-2xl border p-4 sm:p-5 border-surface-border border-l-4 ${a.isCorrect
+                      ? 'border-l-emerald-500'
+                      : isBlank
+                        ? 'border-l-slate-300'
+                        : 'border-l-red-500'
+                      }`}
                   >
                     <div className="flex items-start gap-3 mb-4">
                       <span className="w-7 h-7 rounded-full bg-surface-muted border border-surface-border flex items-center justify-center text-xs font-bold text-slate-700 shrink-0">
@@ -293,11 +418,26 @@ const ExamResult: React.FC = () => {
                       )}
                     </div>
                     {imgSrc && (
-                      <img
-                        src={imgSrc}
-                        alt={`Hình minh họa câu ${a.questionOrder ?? idx + 1}`}
-                        className="mb-4 max-h-64 rounded-xl border border-surface-border object-contain bg-slate-50"
-                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLightboxImage({
+                            src: imgSrc,
+                            alt: `Hình minh họa câu ${a.questionOrder ?? idx + 1}`,
+                          })
+                        }
+                        aria-label={`Phóng to hình minh họa câu ${a.questionOrder ?? idx + 1}`}
+                        className="group relative mb-4 rounded-xl overflow-hidden border border-surface-border bg-slate-50 block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                      >
+                        <img
+                          src={imgSrc}
+                          alt={`Hình minh họa câu ${a.questionOrder ?? idx + 1}`}
+                          className="max-h-64 object-contain"
+                        />
+                        <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-lg bg-slate-900/75 px-2 py-0.5 text-[11px] font-semibold text-white opacity-90 group-hover:opacity-100">
+                          <ZoomIn size={12} aria-hidden="true" /> Phóng to
+                        </span>
+                      </button>
                     )}
                     <div className="flex flex-col gap-2">
                       {(['A', 'B', 'C', 'D'] as const).map((opt) => {
@@ -310,13 +450,12 @@ const ExamResult: React.FC = () => {
                         return (
                           <div
                             key={opt}
-                            className={`flex flex-wrap sm:flex-nowrap items-center gap-2.5 sm:gap-3 px-3.5 sm:px-4 py-2.5 rounded-xl border text-sm ${
-                              isCorrectOpt
-                                ? 'border-emerald-400 bg-emerald-50 text-emerald-900 font-semibold'
-                                : isSelected && !isCorrectOpt
-                                  ? 'border-red-300 bg-red-50 text-red-800'
-                                  : 'border-surface-border text-slate-700'
-                            }`}
+                            className={`flex flex-wrap sm:flex-nowrap items-center gap-2.5 sm:gap-3 px-3.5 sm:px-4 py-2.5 rounded-xl border text-sm ${isCorrectOpt
+                              ? 'border-emerald-400 bg-emerald-50 text-emerald-900 font-semibold'
+                              : isSelected && !isCorrectOpt
+                                ? 'border-red-300 bg-red-50 text-red-800'
+                                : 'border-surface-border text-slate-700'
+                              }`}
                           >
                             <span className="w-6 h-6 rounded-full border border-surface-border flex items-center justify-center text-xs font-bold bg-surface-card shrink-0">
                               {opt}
@@ -372,6 +511,31 @@ const ExamResult: React.FC = () => {
           )}
         </section>
       </div>
+
+      {lightboxImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xem ảnh kích thước lớn"
+          className="fixed inset-0 z-[70] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setLightboxImage(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxImage(null)}
+            aria-label="Đóng ảnh"
+            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
+          >
+            <X size={20} aria-hidden="true" />
+          </button>
+          <img
+            src={lightboxImage.src}
+            alt={lightboxImage.alt}
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[88vh] object-contain rounded-xl shadow-2xl bg-white"
+          />
+        </div>
+      )}
     </UserLayout>
   );
 };

@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import type { ActiveExamSession } from '../api/services';
 
 export interface User {
   userId: number;
@@ -8,11 +9,21 @@ export interface User {
   role: string;
 }
 
+export interface LoginResult {
+  user: User;
+  activeExamSession: ActiveExamSession | null;
+  commit: () => void;
+}
+
+export interface LoginOptions {
+  deferCommit?: boolean;
+}
+
 export interface AuthContextType {
   user: User | null;
   token: string | null;
-  login: (username: string, password: string) => Promise<User>;
-  logout: () => void;
+  login: (username: string, password: string, options?: LoginOptions) => Promise<LoginResult>;
+  logout: () => Promise<void>;
   isAdmin: boolean;
   isAuthenticated: boolean;
 }

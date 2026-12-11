@@ -1,7 +1,8 @@
-import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { useAuth } from './context/auth-context';
+import { examResultsApi } from './api/services';
 import Login from './pages/Login';
 import UserDashboard from './pages/user/UserDashboard';
 import ExamTaking from './pages/user/ExamTaking';
@@ -44,6 +45,39 @@ const PrivateRoute = ({ children, roles }: { children: React.ReactNode, roles?: 
   return <>{children}</>;
 };
 
+const ActiveExamGuard = ({ children }: { children: React.ReactNode }) => {
+  const { user, isAuthenticated } = useAuth();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!isAuthenticated || !user) return;
+    let active = true;
+    examResultsApi
+      .getActiveSession()
+      .then((res) => {
+        if (!active) return;
+        const data = res.data;
+        if (data?.hasActiveSession && data.resultId && data.examId) {
+          navigate(`/user/exam/${data.resultId}/${data.examId}`, {
+            replace: true,
+            state: {
+              fromActiveGuard: true,
+              exitCount: data.exitCount ?? 0,
+            },
+          });
+        }
+      })
+      .catch(() => {
+        // Bỏ qua nếu kiểm tra phiên thi đang mở gặp lỗi mạng tạm thời
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, user, navigate]);
+
+  return <>{children}</>;
+};
+
 const App: React.FC = () => {
   return (
     <BrowserRouter>
@@ -52,13 +86,13 @@ const App: React.FC = () => {
           <Route path="/" element={<FallbackRoute />} />
           <Route path="/login" element={<PublicOnlyRoute><Login /></PublicOnlyRoute>} />
 
-          <Route path="/user/dashboard" element={<PrivateRoute roles={['User', 'Admin']}><UserDashboard /></PrivateRoute>} />
+          <Route path="/user/dashboard" element={<PrivateRoute roles={['User', 'Admin']}><ActiveExamGuard><UserDashboard /></ActiveExamGuard></PrivateRoute>} />
           <Route path="/user/exam/:resultId/:examId" element={<PrivateRoute roles={['User', 'Admin']}><ExamTaking /></PrivateRoute>} />
-          <Route path="/user/result/:resultId" element={<PrivateRoute roles={['User', 'Admin']}><ExamResult /></PrivateRoute>} />
-          <Route path="/user/history" element={<PrivateRoute roles={['User', 'Admin']}><History /></PrivateRoute>} />
+          <Route path="/user/result/:resultId" element={<PrivateRoute roles={['User', 'Admin']}><ActiveExamGuard><ExamResult /></ActiveExamGuard></PrivateRoute>} />
+          <Route path="/user/history" element={<PrivateRoute roles={['User', 'Admin']}><ActiveExamGuard><History /></ActiveExamGuard></PrivateRoute>} />
 
-          <Route path="/user/exams" element={<PrivateRoute roles={['User', 'Admin']}><AllExams /></PrivateRoute>} />
-          <Route path="/user/wrong-questions" element={<PrivateRoute roles={['User', 'Admin']}><WrongQuestions /></PrivateRoute>} />
+          <Route path="/user/exams" element={<PrivateRoute roles={['User', 'Admin']}><ActiveExamGuard><AllExams /></ActiveExamGuard></PrivateRoute>} />
+          <Route path="/user/wrong-questions" element={<PrivateRoute roles={['User', 'Admin']}><ActiveExamGuard><WrongQuestions /></ActiveExamGuard></PrivateRoute>} />
 
           <Route path="/admin/dashboard" element={<PrivateRoute roles={['Admin']}><AdminDashboard /></PrivateRoute>} />
           <Route path="/admin/exams" element={<PrivateRoute roles={['Admin']}><AdminExams /></PrivateRoute>} />

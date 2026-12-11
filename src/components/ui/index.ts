@@ -9,3 +9,6 @@ export type { ToastProps, ToastContainerProps, ToastData, ToastVariant } from '.
 
 export { Badge } from './Badge';
 export type { BadgeProps, BadgeVariant, BadgeSize, QuizBadgeStatus } from './Badge';
+
+export { BreathingHeadline } from './BreathingHeadline';
+export type { BreathingHeadlineProps } from './BreathingHeadline';
