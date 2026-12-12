@@ -1,0 +1,197 @@
+/* Reusable Sliding Glider Pill Tabs (adapted for QuizChat Admin) */
+.qc-glider-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 2px 6px;
+}
+
+.qc-glider-wrap::-webkit-scrollbar {
+  display: none;
+}
+
+.qc-glider-tabs {
+  --gt-bg: #e8f5ee;
+  --gt-fg: #146c2e;
+  --gt-badge-bg: #1b8f3d;
+  --gt-badge-fg: #ffffff;
+  --gt-shadow: rgba(27, 143, 61, 0.16);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 5px;
+  border-radius: 9999px;
+  background: var(--color-surface-card, #ffffff);
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.07),
+    0 8px 20px -10px var(--gt-shadow);
+  transition: box-shadow 0.25s ease;
+}
+
+.qc-glider-tabs.is-sm {
+  padding: 4px;
+  box-shadow:
+    0 0 0 1px var(--color-surface-border, #e2e8f0),
+    0 4px 12px -8px var(--gt-shadow);
+}
+
+.qc-glider-tabs[data-tone="blue"] {
+  --gt-bg: #e8f1fe;
+  --gt-fg: #1d4ed8;
+  --gt-badge-bg: #2563eb;
+  --gt-badge-fg: #ffffff;
+  --gt-shadow: rgba(37, 99, 235, 0.18);
+}
+
+.qc-glider-tabs[data-tone="teal"] {
+  --gt-bg: #e6f7f5;
+  --gt-fg: #0f766e;
+  --gt-badge-bg: #0d9488;
+  --gt-badge-fg: #ffffff;
+  --gt-shadow: rgba(13, 148, 136, 0.18);
+}
+
+.qc-glider-tabs[data-tone="amber"] {
+  --gt-bg: #fef3c7;
+  --gt-fg: #b45309;
+  --gt-badge-bg: #d97706;
+  --gt-badge-fg: #ffffff;
+  --gt-shadow: rgba(217, 119, 6, 0.18);
+}
+
+.qc-glider-tabs[data-tone="rose"] {
+  --gt-bg: #ffe4e6;
+  --gt-fg: #be123c;
+  --gt-badge-bg: #e11d48;
+  --gt-badge-fg: #ffffff;
+  --gt-shadow: rgba(225, 29, 72, 0.18);
+}
+
+.qc-glider-tabs[data-tone="slate"] {
+  --gt-bg: #e2e8f0;
+  --gt-fg: #1e293b;
+  --gt-badge-bg: #475569;
+  --gt-badge-fg: #ffffff;
+  --gt-shadow: rgba(71, 85, 105, 0.18);
+}
+
+.qc-glider-pill {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 0;
+  z-index: 1;
+  border-radius: 9999px;
+  background: var(--gt-bg);
+  transform: translateX(var(--gx, 0px));
+  width: var(--gw, 0px);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 0.28s cubic-bezier(0.25, 1.18, 0.4, 1),
+    width 0.28s cubic-bezier(0.25, 1.18, 0.4, 1),
+    background-color 0.2s ease,
+    opacity 0.15s ease;
+}
+
+.qc-glider-tabs.is-sm .qc-glider-pill {
+  top: 4px;
+  bottom: 4px;
+}
+
+.qc-glider-tabs.is-ready .qc-glider-pill {
+  opacity: 1;
+}
+
+.qc-glider-tab {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--color-text-secondary, #475569);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.18s ease, transform 0.18s cubic-bezier(0.34, 1.45, 0.64, 1);
+}
+
+.qc-glider-tabs.is-sm .qc-glider-tab {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
+  gap: 6px;
+}
+
+.qc-glider-tab:hover:not([aria-selected="true"]) {
+  color: var(--color-text-main, #0f172a);
+}
+
+.qc-glider-tab:active {
+  transform: scale(0.97);
+}
+
+.qc-glider-tab[aria-selected="true"] {
+  color: var(--gt-fg);
+  font-weight: 700;
+}
+
+.qc-glider-tab:focus-visible {
+  outline: 2px solid var(--color-primary, #1b8f3d);
+  outline-offset: -2px;
+}
+
+.qc-glider-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.qc-glider-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.25s cubic-bezier(0.34, 1.45, 0.64, 1);
+}
+
+.qc-glider-tabs.is-sm .qc-glider-badge {
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  font-size: 10px;
+}
+
+.qc-glider-tab[aria-selected="true"] .qc-glider-badge {
+  background: var(--gt-badge-bg);
+  color: var(--gt-badge-fg);
+  transform: scale(1.04);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qc-glider-pill,
+  .qc-glider-tab,
+  .qc-glider-badge {
+    transition: none !important;
+  }
+}

@@ -16,7 +16,7 @@ import {
   type ExcelImportPreviewRow,
 } from '../../api/services';
 import { getImageUrl } from '../../utils/imageUrl';
-import { Modal } from '../ui';
+import { GliderTabs, Modal } from '../ui';
 
 const LEVELS = ['Sơ cấp', 'Trung cấp', 'Cao cấp'] as const;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -637,30 +637,19 @@ const ExcelQuestionImportModalInner: React.FC<ExcelQuestionImportModalProps> = (
 
             {/* Filter & select all bar */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { key: 'all', label: `Tất cả (${previewResult.totalRows})` },
-                    { key: 'valid', label: `Hợp lệ (${previewResult.validCount})` },
-                    { key: 'duplicate', label: `Trùng (${previewResult.duplicateCount})` },
-                    { key: 'invalid', label: `Lỗi (${previewResult.invalidCount})` },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    aria-pressed={statusFilter === tab.key}
-                    onClick={() => setStatusFilter(tab.key)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
-                      statusFilter === tab.key
-                        ? 'bg-primary text-white border-primary'
-                        : 'bg-surface-card text-slate-700 border-surface-border hover:border-primary/40'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
+              <GliderTabs<'all' | 'valid' | 'duplicate' | 'invalid'>
+                ariaLabel="Lọc trạng thái dòng import câu hỏi"
+                size="sm"
+                className="!pb-0.5"
+                value={statusFilter}
+                onChange={(next) => setStatusFilter(next)}
+                items={[
+                  { id: 'all', label: 'Tất cả', count: previewResult.totalRows, tone: 'slate' },
+                  { id: 'valid', label: 'Hợp lệ', count: previewResult.validCount, tone: 'primary' },
+                  { id: 'duplicate', label: 'Trùng', count: previewResult.duplicateCount, tone: 'amber' },
+                  { id: 'invalid', label: 'Lỗi', count: previewResult.invalidCount, tone: 'rose' },
+                ]}
+              />
 
               {validRows.length > 0 && (
                 <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer select-none">
