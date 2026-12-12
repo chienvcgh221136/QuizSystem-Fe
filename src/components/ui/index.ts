@@ -12,3 +12,9 @@ export type { BadgeProps, BadgeVariant, BadgeSize, QuizBadgeStatus } from './Bad
 
 export { BreathingHeadline } from './BreathingHeadline';
 export type { BreathingHeadlineProps } from './BreathingHeadline';
+
+export { GliderTabs } from './GliderTabs';
+export type { GliderTabsProps, GliderTabItem, GliderTabTone } from './GliderTabs';
+
+export { CountUp } from './CountUp';
+export type { CountUpProps } from './CountUp';

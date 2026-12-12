@@ -20,7 +20,7 @@ import {
   type UserExcelImportPreviewResponse,
   type UserExcelImportPreviewRow,
 } from '../../api/services';
-import { ConfirmDialog, Modal } from '../ui';
+import { ConfirmDialog, GliderTabs, Modal } from '../ui';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5MB
 const MAX_PASSWORD_BYTES = 72;
@@ -558,52 +558,22 @@ const ExcelUserImportModalInner: React.FC<ExcelUserImportModalProps> = ({
             <div className="space-y-4">
               {/* Summary Bar */}
               <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-surface-bg border border-surface-border">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
-                  <button
-                    type="button"
-                    onClick={() => { setStatusFilter('all'); setCurrentPage(1); }}
-                    className={`px-3 py-1.5 rounded-xl border transition-colors ${
-                      statusFilter === 'all'
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-surface-card text-slate-700 border-surface-border hover:bg-surface-muted'
-                    }`}
-                  >
-                    Tất cả ({previewResult.totalRows})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setStatusFilter('valid'); setCurrentPage(1); }}
-                    className={`px-3 py-1.5 rounded-xl border transition-colors ${
-                      statusFilter === 'valid'
-                        ? 'bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                    }`}
-                  >
-                    Hợp lệ ({previewResult.validCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setStatusFilter('duplicate'); setCurrentPage(1); }}
-                    className={`px-3 py-1.5 rounded-xl border transition-colors ${
-                      statusFilter === 'duplicate'
-                        ? 'bg-amber-700 text-white border-amber-700'
-                        : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                    }`}
-                  >
-                    Trùng lặp ({duplicateTotal})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setStatusFilter('invalid'); setCurrentPage(1); }}
-                    className={`px-3 py-1.5 rounded-xl border transition-colors ${
-                      statusFilter === 'invalid'
-                        ? 'bg-red-700 text-white border-red-700'
-                        : 'bg-red-50 text-red-800 border-red-200 hover:bg-red-100'
-                    }`}
-                  >
-                    Lỗi ({previewResult.invalidCount})
-                  </button>
-                </div>
+                <GliderTabs<'all' | 'valid' | 'duplicate' | 'invalid'>
+                  ariaLabel="Lọc trạng thái dòng import người dùng"
+                  size="sm"
+                  className="!pb-0.5"
+                  value={statusFilter}
+                  onChange={(next) => {
+                    setStatusFilter(next);
+                    setCurrentPage(1);
+                  }}
+                  items={[
+                    { id: 'all', label: 'Tất cả', count: previewResult.totalRows, tone: 'slate' },
+                    { id: 'valid', label: 'Hợp lệ', count: previewResult.validCount, tone: 'primary' },
+                    { id: 'duplicate', label: 'Trùng lặp', count: duplicateTotal, tone: 'amber' },
+                    { id: 'invalid', label: 'Lỗi', count: previewResult.invalidCount, tone: 'rose' },
+                  ]}
+                />
 
                 <div className="flex items-center gap-2.5">
                   <span className="text-xs font-bold text-slate-700">

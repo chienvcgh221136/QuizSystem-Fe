@@ -1,12 +1,44 @@
-import React, { useId, useState, useRef, useEffect } from 'react';
+import React, { useId, useMemo, useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AdminLayout from '../../layouts/AdminLayout';
 import { chatbotApi, examsApi, questionsApi } from '../../api/services';
 import { useAuth } from '../../context/auth-context';
-import { Send, Bot, User, Settings, History as HistoryIcon, Paperclip, X, FileText, Lightbulb, Sparkles, RotateCcw, SlidersHorizontal, Save, CheckCircle2, ExternalLink, Loader2, Plus } from 'lucide-react';
+import {
+  Send,
+  Bot,
+  User,
+  Settings,
+  History as HistoryIcon,
+  Paperclip,
+  X,
+  FileText,
+  Lightbulb,
+  Sparkles,
+  RotateCcw,
+  SlidersHorizontal,
+  Save,
+  CheckCircle2,
+  ExternalLink,
+  Loader2,
+  Plus,
+  Search,
+  Check,
+  Maximize2,
+  Minimize2,
+  LayoutList,
+  List,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Grid2X2,
+  Image as ImageIcon,
+  AlertCircle,
+  ArrowUp,
+} from 'lucide-react';
 import { stripCreatedByAI } from '../../utils/strings';
 import { getImageUrl } from '../../utils/imageUrl';
-import { ConfirmDialog, Modal, Toast } from '../../components/ui';
+import { ConfirmDialog, GliderTabs, Modal, Toast } from '../../components/ui';
 import './AdminChatbot.css';
 
 const FIXED_TOTAL_SCORE = 10;
@@ -283,9 +315,32 @@ const computeLevelCounts = (questions?: QuestionDraft[], fallbackLevel = 'Trung 
 };
 
 const getLevelBadgeClass = (level?: string) => {
-  if (level === 'Sơ cấp') return 'text-blue-700 bg-blue-50 border-blue-200';
-  if (level === 'Cao cấp') return 'text-amber-700 bg-amber-50 border-amber-200';
-  return 'text-primary-dark bg-primary-light border-primary/20';
+  if (level === 'Sơ cấp') return 'text-emerald-700 bg-emerald-50 border-emerald-200';
+  if (level === 'Cao cấp') return 'text-rose-700 bg-rose-50 border-rose-200';
+  return 'text-amber-800 bg-amber-50 border-amber-200';
+};
+
+const resolveCorrectOptionIndex = (q: QuestionDraft): number => {
+  const opts = q.options ?? [];
+  if (opts.length === 0) return -1;
+  const raw = (q.answer ?? '').toString().trim();
+  if (!raw) return -1;
+  if (/^[A-D]$/i.test(raw)) {
+    const idx = raw.toUpperCase().charCodeAt(0) - 65;
+    return idx >= 0 && idx < opts.length ? idx : -1;
+  }
+  const prefixMatch = raw.match(/^([A-D])[.):\-\s]/i);
+  if (prefixMatch?.[1]) {
+    const idx = prefixMatch[1].toUpperCase().charCodeAt(0) - 65;
+    return idx >= 0 && idx < opts.length ? idx : -1;
+  }
+  const normalizedRaw = raw.toLowerCase();
+  return opts.findIndex((o) => (o || '').trim().toLowerCase() === normalizedRaw);
+};
+
+const hasDraftQuestionIssue = (q: QuestionDraft): boolean => {
+  const validOpts = (q.options ?? []).filter((o) => Boolean(o && o.trim()));
+  return !q.text?.trim() || validOpts.length < 2 || !q.answer?.toString().trim();
 };
 
 const getApiErrorMessage = (err: unknown, fallback: string): string => {
@@ -314,6 +369,8 @@ const AdminChatbot: React.FC = () => {
   const settingTimeId = useId();
   const settingScoreId = useId();
   const categoryListId = useId();
+  const draftSearchId = useId();
+  const draftPageSizeId = useId();
 
   // Khôi phục tin nhắn theo từng tài khoản Admin
   const [messages, setMessages] = useState<Msg[]>(() => {
@@ -386,6 +443,20 @@ const AdminChatbot: React.FC = () => {
   const [highlightDraft, setHighlightDraft] = useState(false);
   const [toast, setToast] = useState<{message: string, type: 'success' | 'error' | 'info'} | null>(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [draftExpanded, setDraftExpanded] = useState(false);
+  const [draftViewMode, setDraftViewMode] = useState<'detailed' | 'compact'>('detailed');
+  const [draftSearch, setDraftSearch] = useState('');
+  const [draftLevelFilter, setDraftLevelFilter] = useState<'All' | 'Sơ cấp' | 'Trung cấp' | 'Cao cấp'>('All');
+  const [draftTagFilter, setDraftTagFilter] = useState<'all' | 'new' | 'image' | 'issue'>('all');
+  const [draftPage, setDraftPage] = useState(1);
+  const [draftPageSize, setDraftPageSize] = useState(20);
+  const [showJumpGrid, setShowJumpGrid] = useState(false);
+  const [expandedDraftIndices, setExpandedDraftIndices] = useState<Record<number, boolean>>({});
+  const [focusedDraftIndex, setFocusedDraftIndex] = useState<number | null>(null);
+  const [showMetaDetails, setShowMetaDetails] = useState(false);
+  const draftScrollRef = useRef<HTMLDivElement>(null);
+  const draftCardRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const jumpHighlightTimerRef = useRef<number | null>(null);
   const [settingsForm, setSettingsForm] = useState({
     title: '',
     description: '',
@@ -408,7 +479,12 @@ const AdminChatbot: React.FC = () => {
   };
 
   useEffect(() => {
-    return () => clearProgressTimer();
+    return () => {
+      clearProgressTimer();
+      if (jumpHighlightTimerRef.current !== null) {
+        window.clearTimeout(jumpHighlightTimerRef.current);
+      }
+    };
   }, []);
 
   const openSettingsModal = () => {
@@ -1046,9 +1122,151 @@ const AdminChatbot: React.FC = () => {
 
   const isEmbed = window.self !== window.top;
 
+  const draftQuestionEntries = useMemo(() => {
+    const list = draftExam?.questions ?? [];
+    const fallbackLevel = draftExam?.level || 'Trung cấp';
+    return list.map((question, originalIndex) => ({
+      question,
+      originalIndex,
+      resolvedLevel: question.level || fallbackLevel,
+      hasIssue: hasDraftQuestionIssue(question),
+    }));
+  }, [draftExam]);
+
+  const draftNavStats = useMemo(() => {
+    let easy = 0;
+    let medium = 0;
+    let hard = 0;
+    let newFromFile = 0;
+    let withImage = 0;
+    let issues = 0;
+
+    for (const entry of draftQuestionEntries) {
+      if (entry.resolvedLevel === 'Sơ cấp') easy += 1;
+      else if (entry.resolvedLevel === 'Cao cấp') hard += 1;
+      else medium += 1;
+
+      if (entry.question.bankStatus === 'new') newFromFile += 1;
+      if (entry.question.imageUrl) withImage += 1;
+      if (entry.hasIssue) issues += 1;
+    }
+
+    return {
+      total: draftQuestionEntries.length,
+      easy,
+      medium,
+      hard,
+      newFromFile,
+      withImage,
+      issues,
+    };
+  }, [draftQuestionEntries]);
+
+  const filteredDraftEntries = useMemo(() => {
+    const rawQuery = draftSearch.trim().toLowerCase();
+    const numericQuery = rawQuery.replace(/^#/, '');
+    const isPureNumber = /^\d+$/.test(numericQuery);
+
+    return draftQuestionEntries.filter(({ question, originalIndex, resolvedLevel, hasIssue }) => {
+      if (draftLevelFilter !== 'All' && resolvedLevel !== draftLevelFilter) return false;
+      if (draftTagFilter === 'new' && question.bankStatus !== 'new') return false;
+      if (draftTagFilter === 'image' && !question.imageUrl) return false;
+      if (draftTagFilter === 'issue' && !hasIssue) return false;
+      if (!rawQuery) return true;
+
+      const qNum = String(originalIndex + 1);
+      if (isPureNumber && qNum === numericQuery) return true;
+      return (
+        qNum.includes(numericQuery) ||
+        question.text.toLowerCase().includes(rawQuery) ||
+        (question.options ?? []).some((opt) => (opt || '').toLowerCase().includes(rawQuery)) ||
+        (question.answer || '').toString().toLowerCase().includes(rawQuery)
+      );
+    });
+  }, [draftQuestionEntries, draftSearch, draftLevelFilter, draftTagFilter]);
+
+  const draftTotalPages = Math.max(1, Math.ceil(filteredDraftEntries.length / draftPageSize));
+  const safeDraftPage = Math.min(draftPage, draftTotalPages);
+  const paginatedDraftEntries = filteredDraftEntries.slice(
+    (safeDraftPage - 1) * draftPageSize,
+    safeDraftPage * draftPageSize
+  );
+  const draftRangeStart =
+    filteredDraftEntries.length === 0 ? 0 : (safeDraftPage - 1) * draftPageSize + 1;
+  const draftRangeEnd = Math.min(safeDraftPage * draftPageSize, filteredDraftEntries.length);
+
+  const hasDraftFilters =
+    draftSearch.trim().length > 0 || draftLevelFilter !== 'All' || draftTagFilter !== 'all';
+
+  const resetDraftFilters = () => {
+    setDraftSearch('');
+    setDraftLevelFilter('All');
+    setDraftTagFilter('all');
+    setDraftPage(1);
+  };
+
+  const scrollDraftToTop = () => {
+    draftScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const changeDraftPage = (nextPage: number) => {
+    setDraftPage(Math.max(1, Math.min(draftTotalPages, nextPage)));
+    scrollDraftToTop();
+  };
+
+  const toggleExpandDraftQuestion = (origIdx: number) => {
+    setExpandedDraftIndices((prev) => ({
+      ...prev,
+      [origIdx]: !prev[origIdx],
+    }));
+  };
+
+  const handleJumpToQuestion = (origIdx: number) => {
+    const inFilteredIdx = filteredDraftEntries.findIndex(
+      (entry) => entry.originalIndex === origIdx
+    );
+
+    let targetPage: number;
+    if (inFilteredIdx === -1) {
+      resetDraftFilters();
+      targetPage = Math.floor(origIdx / draftPageSize) + 1;
+    } else {
+      targetPage = Math.floor(inFilteredIdx / draftPageSize) + 1;
+    }
+
+    setDraftPage(targetPage);
+    if (draftViewMode === 'compact') {
+      setExpandedDraftIndices((prev) => ({ ...prev, [origIdx]: true }));
+    }
+    setFocusedDraftIndex(origIdx);
+    setShowJumpGrid(false);
+
+    if (jumpHighlightTimerRef.current !== null) {
+      window.clearTimeout(jumpHighlightTimerRef.current);
+    }
+
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        draftCardRefs.current[origIdx]?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'center',
+        });
+      });
+    });
+
+    jumpHighlightTimerRef.current = window.setTimeout(() => {
+      setFocusedDraftIndex(null);
+      jumpHighlightTimerRef.current = null;
+    }, 2200);
+  };
+
   return (
     <AdminLayout>
-      <div className={`chatbot-container ${isEmbed ? 'h-full m-0' : ''}`}>
+      <div
+        className={`chatbot-container ${isEmbed ? 'h-full m-0' : ''} ${
+          draftExpanded ? 'draft-expanded' : ''
+        }`}
+      >
         {/* Main Chat Section */}
         <div
           className="chat-section"
@@ -1304,7 +1522,7 @@ const AdminChatbot: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-blue-700 mb-1">Sơ cấp</label>
+                    <label className="block text-[11px] font-semibold text-emerald-700 mb-1">Sơ cấp</label>
                     <input
                       type="number"
                       min={0}
@@ -1315,7 +1533,7 @@ const AdminChatbot: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-emerald-700 mb-1">Trung cấp</label>
+                    <label className="block text-[11px] font-semibold text-amber-700 mb-1">Trung cấp</label>
                     <input
                       type="number"
                       min={0}
@@ -1326,7 +1544,7 @@ const AdminChatbot: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-amber-700 mb-1">Cao cấp</label>
+                    <label className="block text-[11px] font-semibold text-rose-700 mb-1">Cao cấp</label>
                     <input
                       type="number"
                       min={0}
@@ -1439,26 +1657,304 @@ const AdminChatbot: React.FC = () => {
           <div ref={draftRef} />
           <div className="draft-header-custom flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <h3>Bản thảo đề thi</h3>
+              <div className="flex items-center gap-2">
+                <h3 className="truncate">Bản thảo đề thi</h3>
+                {draftExam && (
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                      draftExam.status === 'Published'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-primary-light text-primary-dark'
+                    }`}
+                  >
+                    {draftExam.status === 'Published' ? 'ĐÃ ĐĂNG' : 'NHÁP'}
+                  </span>
+                )}
+                {draftNavStats.total > 0 && (
+                  <span className="text-[11px] font-bold text-slate-500 tabular-nums shrink-0">
+                    {draftNavStats.total} câu
+                  </span>
+                )}
+              </div>
               {draftExam && (
-                <p className="text-[11px] text-slate-500 font-bold uppercase tracking-wider truncate mt-0.5">
+                <p
+                  title={draftExam.title}
+                  className="text-[11px] text-slate-500 font-semibold truncate mt-0.5"
+                >
                   {draftExam.title}
                 </p>
               )}
             </div>
-            <button
-              type="button"
-              onClick={openSettingsModal}
-              disabled={!draftExam}
-              aria-label="Cấu hình thông tin bản thảo đề thi"
-              title={draftExam ? 'Cấu hình đề thi' : 'Chưa có bản thảo để cấu hình'}
-              className="w-9 h-9 text-slate-600 hover:text-primary bg-surface-card rounded-xl border border-surface-border shadow-sm transition-colors flex items-center justify-center shrink-0 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-            >
-              <Settings size={16} aria-hidden="true" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setDraftExpanded((prev) => !prev)}
+                aria-label={draftExpanded ? 'Thu nhỏ vùng bản thảo' : 'Mở rộng vùng bản thảo'}
+                title={draftExpanded ? 'Trở về tỉ lệ cân đối' : 'Mở rộng vùng bản thảo để dễ rà soát'}
+                className="hidden lg:inline-flex items-center gap-1.5 h-9 px-2.5 text-xs font-semibold text-slate-600 hover:text-primary bg-surface-card rounded-xl border border-surface-border shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                {draftExpanded ? (
+                  <>
+                    <Minimize2 size={14} aria-hidden="true" />
+                    <span>Thu nhỏ</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 size={14} aria-hidden="true" />
+                    <span>Mở rộng</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={openSettingsModal}
+                disabled={!draftExam}
+                aria-label="Cấu hình thông tin bản thảo đề thi"
+                title={draftExam ? 'Cấu hình đề thi' : 'Chưa có bản thảo để cấu hình'}
+                className="w-9 h-9 text-slate-600 hover:text-primary bg-surface-card rounded-xl border border-surface-border shadow-sm transition-colors flex items-center justify-center shrink-0 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                <Settings size={16} aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
-          <div className="draft-scroll-area">
+          {/* Sticky Draft Navigation Toolbar (shown when draft has questions) */}
+          {draftExam && draftNavStats.total > 0 && (
+            <div className="draft-toolbar space-y-2.5">
+              {/* Row 1: Search + Jump Grid + View Mode */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[150px]">
+                  <label htmlFor={draftSearchId} className="sr-only">
+                    Tìm câu hỏi trong bản thảo
+                  </label>
+                  <Search
+                    size={14}
+                    aria-hidden="true"
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                  />
+                  <input
+                    id={draftSearchId}
+                    type="text"
+                    value={draftSearch}
+                    onChange={(e) => {
+                      setDraftSearch(e.target.value);
+                      setDraftPage(1);
+                    }}
+                    placeholder="Tìm #số câu, nội dung..."
+                    className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-surface-border bg-surface-bg text-xs text-slate-900 placeholder:text-slate-400 focus:bg-surface-card focus:outline-none focus:border-primary"
+                  />
+                  {draftSearch.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftSearch('');
+                        setDraftPage(1);
+                      }}
+                      aria-label="Xóa từ khóa tìm câu hỏi"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/70"
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  aria-expanded={showJumpGrid}
+                  onClick={() => setShowJumpGrid((v) => !v)}
+                  title="Mở mục lục nhảy nhanh tới bất kỳ câu số nào"
+                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl border text-xs font-bold transition-colors shrink-0 ${
+                    showJumpGrid
+                      ? 'bg-primary text-white border-primary'
+                      : 'bg-surface-bg text-slate-700 border-surface-border hover:bg-slate-100'
+                  }`}
+                >
+                  <Grid2X2 size={13} aria-hidden="true" />
+                  <span>Mục lục</span>
+                </button>
+
+                <GliderTabs<'detailed' | 'compact'>
+                  ariaLabel="Chế độ xem bản thảo"
+                  size="sm"
+                  className="!pb-0.5 shrink-0"
+                  value={draftViewMode}
+                  onChange={(next) => setDraftViewMode(next)}
+                  items={[
+                    {
+                      id: 'detailed',
+                      label: 'Chi tiết',
+                      icon: <LayoutList size={13} />,
+                      tone: 'primary',
+                    },
+                    {
+                      id: 'compact',
+                      label: 'Thu gọn',
+                      icon: <List size={13} />,
+                      tone: 'primary',
+                    },
+                  ]}
+                />
+              </div>
+
+              {/* Row 2: Level & Quality Filter Pills */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'All', label: 'Tất cả', count: draftNavStats.total },
+                    ...(draftNavStats.easy > 0
+                      ? [{ id: 'Sơ cấp' as const, label: 'Sơ cấp', count: draftNavStats.easy }]
+                      : []),
+                    ...(draftNavStats.medium > 0
+                      ? [{ id: 'Trung cấp' as const, label: 'Trung cấp', count: draftNavStats.medium }]
+                      : []),
+                    ...(draftNavStats.hard > 0
+                      ? [{ id: 'Cao cấp' as const, label: 'Cao cấp', count: draftNavStats.hard }]
+                      : []),
+                  ] as const
+                ).map((lvl) => {
+                  const active = draftLevelFilter === lvl.id && draftTagFilter === 'all';
+                  return (
+                    <button
+                      key={lvl.id}
+                      type="button"
+                      aria-pressed={draftLevelFilter === lvl.id}
+                      onClick={() => {
+                        setDraftLevelFilter(lvl.id);
+                        if (lvl.id === 'All') setDraftTagFilter('all');
+                        setDraftPage(1);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors ${
+                        active || (lvl.id !== 'All' && draftLevelFilter === lvl.id)
+                          ? 'bg-primary text-white border-primary'
+                          : 'bg-surface-bg text-slate-700 border-surface-border hover:bg-slate-100'
+                      }`}
+                    >
+                      <span>{lvl.label}</span>
+                      <span className="opacity-80 tabular-nums">{lvl.count}</span>
+                    </button>
+                  );
+                })}
+
+                {draftNavStats.newFromFile > 0 && (
+                  <button
+                    type="button"
+                    aria-pressed={draftTagFilter === 'new'}
+                    onClick={() => {
+                      setDraftTagFilter((v) => (v === 'new' ? 'all' : 'new'));
+                      setDraftPage(1);
+                    }}
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors ${
+                      draftTagFilter === 'new'
+                        ? 'bg-sky-600 text-white border-sky-600'
+                        : 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100'
+                    }`}
+                  >
+                    <span>Mới từ tệp</span>
+                    <span className="tabular-nums">{draftNavStats.newFromFile}</span>
+                  </button>
+                )}
+
+                {draftNavStats.withImage > 0 && (
+                  <button
+                    type="button"
+                    aria-pressed={draftTagFilter === 'image'}
+                    onClick={() => {
+                      setDraftTagFilter((v) => (v === 'image' ? 'all' : 'image'));
+                      setDraftPage(1);
+                    }}
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors ${
+                      draftTagFilter === 'image'
+                        ? 'bg-teal-600 text-white border-teal-600'
+                        : 'bg-teal-50 text-teal-700 border-teal-200 hover:bg-teal-100'
+                    }`}
+                  >
+                    <ImageIcon size={10} aria-hidden="true" />
+                    <span>Có ảnh</span>
+                    <span className="tabular-nums">{draftNavStats.withImage}</span>
+                  </button>
+                )}
+
+                {draftNavStats.issues > 0 && (
+                  <button
+                    type="button"
+                    aria-pressed={draftTagFilter === 'issue'}
+                    onClick={() => {
+                      setDraftTagFilter((v) => (v === 'issue' ? 'all' : 'issue'));
+                      setDraftPage(1);
+                    }}
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-colors ${
+                      draftTagFilter === 'issue'
+                        ? 'bg-red-600 text-white border-red-600'
+                        : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                    }`}
+                  >
+                    <AlertCircle size={10} aria-hidden="true" />
+                    <span>Cần kiểm tra</span>
+                    <span className="tabular-nums">{draftNavStats.issues}</span>
+                  </button>
+                )}
+
+                {hasDraftFilters && (
+                  <button
+                    type="button"
+                    onClick={resetDraftFilters}
+                    className="text-[11px] font-bold text-primary hover:underline px-1"
+                  >
+                    Xóa lọc
+                  </button>
+                )}
+              </div>
+
+              {/* Collapsible Jump-to-Question Number Grid */}
+              {showJumpGrid && (
+                <div className="rounded-xl border border-surface-border bg-surface-bg p-2.5">
+                  <div className="flex items-center justify-between text-[11px] text-slate-600 mb-2">
+                    <span className="font-bold">
+                      Nhảy nhanh tới câu hỏi (1–{draftNavStats.total})
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      Bấm số câu để chuyển trang &amp; cuộn tới ngay
+                    </span>
+                  </div>
+                  <div className="max-h-36 overflow-y-auto grid grid-cols-8 sm:grid-cols-10 gap-1.5 pr-1">
+                    {draftQuestionEntries.map(({ originalIndex, hasIssue, question }) => {
+                      const isFocused = focusedDraftIndex === originalIndex;
+                      const isInCurrentPage = paginatedDraftEntries.some(
+                        (e) => e.originalIndex === originalIndex
+                      );
+                      return (
+                        <button
+                          key={originalIndex}
+                          type="button"
+                          onClick={() => handleJumpToQuestion(originalIndex)}
+                          title={`Câu ${originalIndex + 1}${hasIssue ? ' (Cần kiểm tra)' : ''}`}
+                          className={`relative h-7 rounded-lg text-[11px] font-bold tabular-nums border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                            isFocused
+                              ? 'bg-primary text-white border-primary shadow-sm'
+                              : hasIssue
+                                ? 'bg-red-50 text-red-700 border-red-300 hover:bg-red-100'
+                                : isInCurrentPage
+                                  ? 'bg-primary-light/80 text-primary-dark border-primary/30 hover:bg-primary hover:text-white'
+                                  : 'bg-surface-card text-slate-700 border-surface-border hover:border-primary/50 hover:text-primary'
+                          }`}
+                        >
+                          {originalIndex + 1}
+                          {question.bankStatus === 'new' && !isFocused && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-sky-500"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div ref={draftScrollRef} className="draft-scroll-area">
             {!draftExam ? (
               <div className="flex flex-col items-center justify-center h-full text-center py-12 px-2">
                 <div className="w-16 h-16 rounded-2xl bg-surface-bg flex items-center justify-center text-slate-400 mb-4 border border-dashed border-surface-border">
@@ -1485,167 +1981,397 @@ const AdminChatbot: React.FC = () => {
                 </div>
               </div>
             ) : (
-              <div className="space-y-4">
+              <div className="space-y-3">
+                {/* Compact Metadata & Status Summary */}
                 {(() => {
                   const qCount = draftExam.questions?.length ?? 0;
-                  const levelCounts = draftExam.levelDistribution || computeLevelCounts(draftExam.questions, draftExam.level || 'Trung cấp');
+                  const levelCounts =
+                    draftExam.levelDistribution ||
+                    computeLevelCounts(draftExam.questions, draftExam.level || 'Trung cấp');
                   const countValid = qCount >= MIN_QUESTION_COUNT && qCount <= MAX_QUESTION_COUNT;
+
                   return (
                     <>
-                      <div className="px-3 py-2 rounded-xl bg-amber-50 text-amber-800 text-xs font-medium border border-amber-200">
-                        Quy chuẩn hệ thống: thang điểm {FIXED_TOTAL_SCORE}, thời gian {MIN_TIME_LIMIT}–{MAX_TIME_LIMIT} phút, từ {MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT} câu hỏi.
-                      </div>
                       {draftExam.progress >= 100 && !countValid && (
-                        <div className="px-3 py-2 rounded-xl bg-red-50 text-red-700 text-xs font-semibold border border-red-200">
-                          {qCount < MIN_QUESTION_COUNT
-                            ? `Bản thảo hiện có ${qCount}/${MIN_QUESTION_COUNT} câu tối thiểu. Hãy chat: "Thêm ${MIN_QUESTION_COUNT - qCount} câu nữa" trước khi lưu hoặc xuất bản.`
-                            : `Bản thảo đang có ${qCount}/${MAX_QUESTION_COUNT} câu tối đa. Vui lòng yêu cầu AI rút gọn về tối đa ${MAX_QUESTION_COUNT} câu.`}
+                        <div className="px-3 py-2 rounded-xl bg-red-50 text-red-700 text-xs font-semibold border border-red-200 flex items-start gap-2">
+                          <AlertCircle size={15} className="shrink-0 mt-0.5" aria-hidden="true" />
+                          <span>
+                            {qCount < MIN_QUESTION_COUNT
+                              ? `Bản thảo hiện có ${qCount}/${MIN_QUESTION_COUNT} câu tối thiểu. Hãy chat: "Thêm ${MIN_QUESTION_COUNT - qCount} câu nữa" trước khi lưu hoặc xuất bản.`
+                              : `Bản thảo đang có ${qCount}/${MAX_QUESTION_COUNT} câu tối đa. Vui lòng yêu cầu AI rút gọn về tối đa ${MAX_QUESTION_COUNT} câu.`}
+                          </span>
                         </div>
                       )}
+
                       {draftExam.importSummary && (
-                        <div className="px-3 py-2 rounded-xl bg-sky-50 text-sky-900 text-xs font-medium border border-sky-200 space-y-1">
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                            <span>Trích xuất từ tệp: <strong>{draftExam.importSummary.validCount}</strong> câu hợp lệ</span>
+                        <div className="px-3 py-2 rounded-xl bg-sky-50 text-sky-900 text-xs font-medium border border-sky-200">
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                            <span>
+                              Trích xuất từ tệp: <strong>{draftExam.importSummary.validCount}</strong> câu hợp lệ
+                            </span>
                             {draftExam.importSummary.newForBankCount > 0 && (
                               <span className="text-sky-700 font-semibold">
-                                · {draftExam.importSummary.newForBankCount} câu mới (lưu vào kho khi Lưu nháp/Xuất bản)
+                                · {draftExam.importSummary.newForBankCount} câu mới
                               </span>
                             )}
                             {draftExam.importSummary.existingInBankCount > 0 && (
                               <span className="text-emerald-700 font-semibold">
-                                · {draftExam.importSummary.existingInBankCount} câu đã có trong kho
+                                · {draftExam.importSummary.existingInBankCount} có trong kho
                               </span>
                             )}
-                            {(draftExam.importSummary.duplicateSkippedCount + draftExam.importSummary.invalidSkippedCount) > 0 && (
+                            {draftExam.importSummary.duplicateSkippedCount +
+                              draftExam.importSummary.invalidSkippedCount >
+                              0 && (
                               <span className="text-amber-700 font-semibold">
-                                · Bỏ qua {draftExam.importSummary.duplicateSkippedCount + draftExam.importSummary.invalidSkippedCount} câu trùng/lỗi
+                                · Bỏ qua{' '}
+                                {draftExam.importSummary.duplicateSkippedCount +
+                                  draftExam.importSummary.invalidSkippedCount}{' '}
+                                trùng/lỗi
                               </span>
                             )}
                           </div>
                         </div>
                       )}
-                      {qCount > 0 && countValid && (
-                        <div className="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-medium border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
-                          <span>Đề hiện có <strong>{qCount}</strong> câu hợp lệ trong bản nháp.</span>
-                          <span className="text-[11px] font-semibold">
-                            {[
-                              levelCounts['Sơ cấp'] ? `${levelCounts['Sơ cấp']} Sơ cấp` : null,
-                              levelCounts['Trung cấp'] ? `${levelCounts['Trung cấp']} Trung cấp` : null,
-                              levelCounts['Cao cấp'] ? `${levelCounts['Cao cấp']} Cao cấp` : null,
-                            ].filter(Boolean).join(' · ')}
-                          </span>
+
+                      <div className={`draft-card ${highlightDraft ? 'active' : ''}`}>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[11px] font-bold text-primary-dark bg-primary-light px-2 py-0.5 rounded-full">
+                                {draftExam.category || 'Chung'}
+                              </span>
+                              {draftExam.level && (
+                                <span
+                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getLevelBadgeClass(
+                                    draftExam.level
+                                  )}`}
+                                >
+                                  {draftExam.level}
+                                </span>
+                              )}
+                              <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                                {draftExam.timeLimit || 30} phút · {FIXED_TOTAL_SCORE} điểm
+                              </span>
+                            </div>
+                            <h4 className="font-bold text-slate-900 text-sm mt-1.5 leading-snug">
+                              {draftExam.title}
+                            </h4>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setShowMetaDetails((v) => !v)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-primary shrink-0 px-1.5 py-1 rounded-lg"
+                          >
+                            <span>{showMetaDetails ? 'Ẩn' : 'Chi tiết'}</span>
+                            {showMetaDetails ? (
+                              <ChevronUp size={13} aria-hidden="true" />
+                            ) : (
+                              <ChevronDown size={13} aria-hidden="true" />
+                            )}
+                          </button>
                         </div>
-                      )}
+
+                        {showMetaDetails && (
+                          <div className="mt-2.5 pt-2.5 border-t border-surface-border space-y-2 text-xs text-slate-600">
+                            {draftExam.description && (
+                              <p className="leading-relaxed">{draftExam.description}</p>
+                            )}
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <span>
+                                Phân bổ:{' '}
+                                <strong>
+                                  {[
+                                    levelCounts['Sơ cấp'] ? `${levelCounts['Sơ cấp']} Sơ cấp` : null,
+                                    levelCounts['Trung cấp']
+                                      ? `${levelCounts['Trung cấp']} Trung cấp`
+                                      : null,
+                                    levelCounts['Cao cấp'] ? `${levelCounts['Cao cấp']} Cao cấp` : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ') || 'Chưa phân loại'}
+                                </strong>
+                              </span>
+                              <span className="text-slate-400">#{draftExam.examId}</span>
+                            </div>
+                            <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                              Quy chuẩn: {FIXED_TOTAL_SCORE} điểm, {MIN_TIME_LIMIT}–{MAX_TIME_LIMIT} phút, {MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT} câu hỏi.
+                            </p>
+                          </div>
+                        )}
+
+                        {draftExam.progress < 100 && (
+                          <div className="mt-3 space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 uppercase">
+                              <span>Tiến trình tạo câu hỏi</span>
+                              <span>{draftExam.progress}%</span>
+                            </div>
+                            <div className="progress-bar-container !mt-1">
+                              <div
+                                className="progress-bar-fill"
+                                style={{ width: `${draftExam.progress}%` }}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </>
                   );
                 })()}
-                <div className={`draft-card ${highlightDraft ? 'active' : ''}`}>
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[11px] font-bold text-primary-dark bg-primary-light px-2.5 py-0.5 rounded-full">
-                        {draftExam.status === 'Published' ? 'ĐÃ ĐĂNG' : 'NHÁP'}
-                      </span>
-                      {draftExam.level && (
-                        <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider border ${getLevelBadgeClass(draftExam.level)}`}>
-                          {draftExam.level}
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-xs font-bold text-slate-500">#{draftExam.examId}</span>
-                  </div>
-                  <h4 className="font-bold text-slate-900 mb-2">{draftExam.title}</h4>
-                  <div className="flex flex-wrap gap-3 text-xs text-slate-600 mb-4">
-                    <span>Danh mục: <strong>{draftExam.category || 'Chung'}</strong></span>
-                    <span>Thời gian: <strong>{draftExam.timeLimit || 30} phút</strong></span>
-                    <span>Tổng điểm: <strong>{FIXED_TOTAL_SCORE}</strong></span>
-                  </div>
 
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 uppercase">
-                      <span>Tiến trình tạo câu hỏi</span>
-                      <span>{draftExam.progress}%</span>
-                    </div>
-                    <div className="progress-bar-container">
-                      <div className="progress-bar-fill" style={{ width: `${draftExam.progress}%` }}></div>
+                {/* Filtered Question List Header */}
+                {draftNavStats.total > 0 && (
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <span className="text-[11px] font-extrabold text-slate-600 uppercase tracking-wider tabular-nums">
+                      {hasDraftFilters
+                        ? `Khớp ${filteredDraftEntries.length} / ${draftNavStats.total} câu`
+                        : `Câu ${draftRangeStart}–${draftRangeEnd} / ${draftNavStats.total}`}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <label htmlFor={draftPageSizeId} className="text-[11px] text-slate-500">
+                        Hiển thị:
+                      </label>
+                      <select
+                        id={draftPageSizeId}
+                        value={draftPageSize}
+                        onChange={(e) => {
+                          setDraftPageSize(Number(e.target.value));
+                          setDraftPage(1);
+                        }}
+                        className="px-2 py-0.5 rounded-lg border border-surface-border bg-surface-bg text-[11px] font-bold text-slate-700 cursor-pointer focus:outline-none focus:border-primary"
+                      >
+                        <option value={10}>10 câu/trang</option>
+                        <option value={20}>20 câu/trang</option>
+                        <option value={50}>50 câu/trang</option>
+                      </select>
                     </div>
                   </div>
-                </div>
+                )}
 
-                <div className="text-xs font-extrabold text-slate-600 uppercase tracking-wider px-1">Xem trước câu hỏi</div>
+                {/* Paginated Questions */}
+                {draftNavStats.total > 0 && filteredDraftEntries.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-surface-border bg-surface-bg/70 py-10 px-4 text-center">
+                    <p className="text-xs font-semibold text-slate-700">
+                      Không có câu hỏi nào khớp bộ lọc hiện tại.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={resetDraftFilters}
+                      className="mt-2.5 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-surface-card border border-surface-border text-xs font-bold text-primary hover:bg-primary-light/40"
+                    >
+                      <X size={12} aria-hidden="true" />
+                      Đặt lại bộ lọc
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {paginatedDraftEntries.map(
+                      ({ question: q, originalIndex, resolvedLevel, hasIssue }) => {
+                        const correctIdx = resolveCorrectOptionIndex(q);
+                        const validOptions = (q.options ?? []).filter(Boolean);
+                        const isCompactCollapsed =
+                          draftViewMode === 'compact' && !expandedDraftIndices[originalIndex];
+                        const isFocused = focusedDraftIndex === originalIndex;
+                        const answerLabel =
+                          correctIdx >= 0
+                            ? String.fromCharCode(65 + correctIdx)
+                            : (q.answer || '').toString().trim();
 
-                {draftExam.questions?.map((q, idx) => (
-                  <div key={idx} className="draft-card">
-                    <div className="flex items-center justify-between mb-3 gap-2">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="question-tag">Câu hỏi {idx + 1}</span>
-                        {(q.level || draftExam.level) && (
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getLevelBadgeClass(q.level || draftExam.level)}`}>
-                            {q.level || draftExam.level}
-                          </span>
-                        )}
-                        {q.bankStatus === 'new' && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-sky-50 text-sky-700 border-sky-200">
-                            Mới từ tệp
-                          </span>
-                        )}
-                        {q.bankStatus === 'existing' && q.id && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200">
-                            Kho #{q.id}
-                          </span>
-                        )}
-                      </div>
-                      <span className="text-xs font-semibold text-slate-500">{q.type}</span>
-                    </div>
-                    <p className="text-sm font-bold text-slate-900 leading-relaxed mb-3">{q.text}</p>
-
-                    {/* Hiển thị ảnh đính kèm câu hỏi (nếu có) */}
-                    {q.imageUrl && (
-                      <div className="mb-3">
-                        <img
-                          src={getImageUrl(q.imageUrl)!}
-                          alt={`Ảnh câu hỏi ${idx + 1}`}
-                          className="w-full max-h-56 object-contain rounded-xl border border-surface-border bg-surface-bg"
-                          onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
-                        />
-                      </div>
-                    )}
-
-                    {q.options && (
-                      <div className="space-y-2">
-                        {q.options.filter(o => o).map((opt, oIdx) => (
-                          <div key={oIdx} className="flex items-center gap-3 p-2.5 bg-surface-bg rounded-xl border border-surface-border">
-                            <div className="w-6 h-6 rounded-full bg-surface-card border border-surface-border flex items-center justify-center text-[11px] font-bold text-slate-600 shrink-0">
-                              {String.fromCharCode(65 + oIdx)}
+                        return (
+                          <div
+                            key={originalIndex}
+                            ref={(el) => {
+                              draftCardRefs.current[originalIndex] = el;
+                            }}
+                            className={`draft-card ${isFocused ? 'draft-card-jump-focus' : ''} ${
+                              hasIssue ? 'border-red-200 bg-red-50/20' : ''
+                            } ${isCompactCollapsed ? '!p-3' : ''}`}
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-2">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="question-tag">Câu {originalIndex + 1}</span>
+                                <span
+                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getLevelBadgeClass(
+                                    resolvedLevel
+                                  )}`}
+                                >
+                                  {resolvedLevel}
+                                </span>
+                                {q.bankStatus === 'new' && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-sky-50 text-sky-700 border-sky-200">
+                                    Mới từ tệp
+                                  </span>
+                                )}
+                                {q.bankStatus === 'existing' && q.id && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200">
+                                    Kho #{q.id}
+                                  </span>
+                                )}
+                                {q.imageUrl && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-teal-50 text-teal-700 border-teal-200 inline-flex items-center gap-1">
+                                    <ImageIcon size={10} aria-hidden="true" /> Ảnh
+                                  </span>
+                                )}
+                                {hasIssue && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-red-50 text-red-700 border-red-200 inline-flex items-center gap-1">
+                                    <AlertCircle size={10} aria-hidden="true" /> Thiếu dữ liệu
+                                  </span>
+                                )}
+                              </div>
+                              {draftViewMode === 'compact' && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpandDraftQuestion(originalIndex)}
+                                  className="inline-flex items-center gap-0.5 text-[11px] font-bold text-primary hover:underline shrink-0"
+                                >
+                                  <span>{isCompactCollapsed ? 'Chi tiết' : 'Thu gọn'}</span>
+                                  {isCompactCollapsed ? (
+                                    <ChevronDown size={13} aria-hidden="true" />
+                                  ) : (
+                                    <ChevronUp size={13} aria-hidden="true" />
+                                  )}
+                                </button>
+                              )}
                             </div>
-                            <span className="text-xs text-slate-700 font-medium">{opt}</span>
+
+                            <p
+                              className={`text-sm font-bold text-slate-900 leading-relaxed break-words ${
+                                isCompactCollapsed ? 'line-clamp-2 text-[13px]' : 'mb-2.5'
+                              }`}
+                            >
+                              {q.text}
+                            </p>
+
+                            {isCompactCollapsed ? (
+                              <div className="mt-1.5 flex items-center gap-2 text-[11px]">
+                                {answerLabel ? (
+                                  <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
+                                    <Check size={12} aria-hidden="true" />
+                                    Đáp án: {answerLabel}
+                                  </span>
+                                ) : (
+                                  <span className="font-semibold text-red-600">Chưa có đáp án</span>
+                                )}
+                                <span className="text-slate-400">·</span>
+                                <span className="text-slate-500">{validOptions.length} lựa chọn</span>
+                              </div>
+                            ) : (
+                              <>
+                                {q.imageUrl && (
+                                  <div className="mb-2.5">
+                                    <img
+                                      src={getImageUrl(q.imageUrl)!}
+                                      alt={`Ảnh câu hỏi ${originalIndex + 1}`}
+                                      className="w-full max-h-52 object-contain rounded-xl border border-surface-border bg-surface-bg"
+                                      onError={(e) => {
+                                        (e.target as HTMLImageElement).style.display = 'none';
+                                      }}
+                                    />
+                                  </div>
+                                )}
+
+                                {validOptions.length > 0 && (
+                                  <div className="space-y-1.5">
+                                    {validOptions.map((opt, oIdx) => {
+                                      const isCorrect = correctIdx === oIdx;
+                                      const letter = String.fromCharCode(65 + oIdx);
+                                      return (
+                                        <div
+                                          key={oIdx}
+                                          className={`flex items-start gap-2.5 px-2.5 py-2 rounded-xl border text-xs ${
+                                            isCorrect
+                                              ? 'bg-emerald-50 border-emerald-200 text-emerald-900 font-semibold'
+                                              : 'bg-surface-bg border-surface-border text-slate-700'
+                                          }`}
+                                        >
+                                          <span
+                                            className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5 ${
+                                              isCorrect
+                                                ? 'bg-primary text-white'
+                                                : 'bg-surface-card border border-surface-border text-slate-600'
+                                            }`}
+                                          >
+                                            {letter}
+                                          </span>
+                                          <span className="flex-1 leading-relaxed break-words">
+                                            {opt}
+                                          </span>
+                                          {isCorrect && (
+                                            <Check
+                                              size={13}
+                                              className="text-emerald-600 shrink-0 mt-0.5"
+                                              aria-hidden="true"
+                                            />
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+
+                                {/* Chỉ hiện dòng Đáp án riêng nếu đáp án không khớp trực tiếp vào A-D */}
+                                {q.answer && correctIdx < 0 && (
+                                  <div className="mt-2.5 px-3 py-2 bg-primary-light/60 rounded-xl border border-primary/25 text-xs text-primary-dark font-bold">
+                                    Đáp án: {q.answer}
+                                  </div>
+                                )}
+                              </>
+                            )}
                           </div>
-                        ))}
-                      </div>
-                    )}
-                    {q.answer && (
-                      <div className="mt-3 p-3 bg-primary-light/60 rounded-xl border border-primary/25 border-dashed">
-                        <span className="text-[11px] font-extrabold text-primary-dark block mb-0.5">ĐÁP ÁN:</span>
-                        <span className="text-xs text-primary-dark font-bold">
-                          {(() => {
-                            const ans = (q.answer || '').toString().trim();
-                            if (ans.length === 1 && q.options && q.options.length > 0) {
-                              const idx = ans.toUpperCase().charCodeAt(0) - 65;
-                              if (idx >= 0 && idx < q.options.length) {
-                                return `${ans.toUpperCase()}: ${q.options[idx]}`;
-                              }
-                            }
-                            return ans;
-                          })()}
-                        </span>
-                      </div>
+                        );
+                      }
                     )}
                   </div>
-                ))}
+                )}
+
+                {/* Draft Pagination Controls */}
+                {draftTotalPages > 1 && (
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-surface-border">
+                    <button
+                      type="button"
+                      disabled={safeDraftPage <= 1}
+                      onClick={() => changeDraftPage(safeDraftPage - 1)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-surface-border bg-surface-card text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <ChevronLeft size={14} aria-hidden="true" />
+                      <span>Trước</span>
+                    </button>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-slate-700 tabular-nums">
+                        Trang {safeDraftPage} / {draftTotalPages}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={scrollDraftToTop}
+                        title="Cuộn lên đầu trang"
+                        aria-label="Cuộn lên đầu danh sách bản thảo"
+                        className="w-7 h-7 rounded-lg border border-surface-border bg-surface-bg flex items-center justify-center text-slate-500 hover:text-primary"
+                      >
+                        <ArrowUp size={13} aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={safeDraftPage >= draftTotalPages}
+                      onClick={() => changeDraftPage(safeDraftPage + 1)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-surface-border bg-surface-card text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <span>Sau</span>
+                      <ChevronRight size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
 
                 {draftExam.progress < 100 && (
                   <div className="flex items-center justify-center py-4 gap-2 text-slate-500">
-                    <div aria-hidden="true" className="w-3.5 h-3.5 border-2 border-slate-200 border-t-primary rounded-full animate-spin" />
-                    <span className="text-xs font-bold uppercase tracking-wider">AI đang làm việc...</span>
+                    <div
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 border-2 border-slate-200 border-t-primary rounded-full animate-spin"
+                    />
+                    <span className="text-xs font-bold uppercase tracking-wider">
+                      AI đang làm việc...
+                    </span>
                   </div>
                 )}
               </div>
