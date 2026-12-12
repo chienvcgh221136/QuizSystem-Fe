@@ -70,7 +70,8 @@ export const examsApi = {
   createFull: (data: object) => api.post('/Exams/full', data),
   updateFull: (id: number, data: object) => api.put(`/Exams/${id}/full`, data),
   update: (id: number, data: object) => api.put(`/Exams/${id}`, data),
-  approve: (id: number) => api.post(`/Exams/${id}/approve`),
+  approve: (id: number, payload?: { draftId?: string; expectedRevision?: number }) =>
+    api.post(`/Exams/${id}/approve`, payload ?? undefined),
   archive: (id: number) => api.post(`/Exams/${id}/archive`),
   restore: (id: number) => api.post(`/Exams/${id}/restore`),
   delete: (id: number) => api.delete(`/Exams/${id}`),
@@ -392,6 +393,67 @@ export class TutorStreamError extends Error {
   }
 }
 
+export interface CategoryInventoryDto {
+  category: string;
+  total: number;
+  withImages: number;
+  byLevel: Record<string, number>;
+  byLevelWithImages: Record<string, number>;
+}
+
+export interface BankInventoryDto {
+  totalValidQuestions: number;
+  totalWithImages: number;
+  categories: CategoryInventoryDto[];
+}
+
+export interface ShortfallReasonDto {
+  criterion: string;
+  requested: number;
+  matched: number;
+  autoFilled: number;
+  reason: string;
+}
+
+export interface FillSummaryDto {
+  requestedTotal: number;
+  actualTotal: number;
+  autoFilledCount: number;
+  reusedFromPriorCount: number;
+  byLevel: Record<string, number>;
+  byCategory: Record<string, number>;
+  withImageCount: number;
+  withoutImageCount: number;
+  keywordMatchedCount: number;
+  shortfallReasons: ShortfallReasonDto[];
+  selectionSeed: number;
+  notes: string[];
+}
+
+export interface SuggestedActionDto {
+  label: string;
+  actionType: 'send_prompt' | 'open_inventory' | 'restore_latest_draft' | 'sync_draft' | 'start_new_draft' | string;
+  prompt?: string | null;
+  category?: string | null;
+  variant?: 'primary' | 'secondary' | string;
+}
+
+export interface ClientDraftOverrides {
+  title?: string;
+  description?: string;
+  category?: string;
+  level?: string;
+  timeLimit?: number;
+}
+
+export interface AskChatOptions {
+  hasOpenDraft?: boolean;
+  expectedDraftId?: string;
+  expectedRevision?: number;
+  dbExamId?: number | null;
+  clientDraftOverrides?: ClientDraftOverrides;
+}
+
 export const chatbotApi = {
   chat: (
     message: string,
@@ -400,13 +462,28 @@ export const chatbotApi = {
     imageUrls?: string[],
     imageMap?: Record<string, string>,
     category?: string,
-    level?: string
+    level?: string,
+    options?: AskChatOptions
   ) =>
     api.post(
       '/Chatbot/ask',
-      { message, fileContent, fileName, imageUrls, imageMap, category, level },
+      {
+        message,
+        fileContent,
+        fileName,
+        imageUrls,
+        imageMap,
+        category,
+        level,
+        ...(options ?? {}),
+      },
       { timeout: 120000 }
     ),
+  getInventory: (category?: string) =>
+    api.get<BankInventoryDto>('/Chatbot/inventory', {
+      params: category ? { category } : undefined,
+    }),
+  getLatestDraft: () => api.get('/Chatbot/draft/latest'),
   tutor: (payload: string | TutorRequestPayload) =>
     api.post(
       '/Chatbot/tutor',
