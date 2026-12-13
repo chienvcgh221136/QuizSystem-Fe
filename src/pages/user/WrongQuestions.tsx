@@ -241,12 +241,12 @@ const WrongQuestions: React.FC = () => {
           prev.map((q) =>
             q.questionId === item.questionId
               ? {
-                  ...q,
-                  mastered: true,
-                  masteredOption: result.selectedOption,
-                  explanation: result.explanation ?? null,
-                  attemptCount: result.attemptCount,
-                }
+                ...q,
+                mastered: true,
+                masteredOption: result.selectedOption,
+                explanation: result.explanation ?? null,
+                attemptCount: result.attemptCount,
+              }
               : q
           )
         );
@@ -568,11 +568,10 @@ const WrongQuestions: React.FC = () => {
                   type="button"
                   onClick={() => setViewMode('list')}
                   aria-pressed={viewMode === 'list'}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                    viewMode === 'list'
-                      ? 'bg-surface-card text-primary shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${viewMode === 'list'
+                    ? 'bg-surface-card text-primary shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                    }`}
                 >
                   <Layers size={14} aria-hidden="true" />
                   Danh sách
@@ -581,11 +580,10 @@ const WrongQuestions: React.FC = () => {
                   type="button"
                   onClick={() => setViewMode('focus')}
                   aria-pressed={viewMode === 'focus'}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                    viewMode === 'focus'
-                      ? 'bg-surface-card text-primary shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${viewMode === 'focus'
+                    ? 'bg-surface-card text-primary shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                    }`}
                 >
                   <Maximize2 size={14} aria-hidden="true" />
                   Từng câu
@@ -849,11 +847,10 @@ const WrongQuestions: React.FC = () => {
                 <article
                   key={item.questionId}
                   aria-labelledby={`question-title-${item.questionId}`}
-                  className={`bg-surface-card rounded-2xl border p-5 sm:p-6 shadow-sm transition-colors ${
-                    isMastered
-                      ? 'border-emerald-300 ring-1 ring-emerald-200/70'
-                      : 'border-surface-border'
-                  }`}
+                  className={`bg-surface-card rounded-2xl border p-5 sm:p-6 shadow-sm transition-colors ${isMastered
+                    ? 'border-emerald-300 ring-1 ring-emerald-200/70'
+                    : 'border-surface-border'
+                    }`}
                 >
                   {/* Card Meta Header */}
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -946,15 +943,14 @@ const WrongQuestions: React.FC = () => {
                             <label
                               key={optKey}
                               htmlFor={inputId}
-                              className={`flex items-start gap-3 rounded-xl border px-4 py-3 min-h-[48px] transition-colors ${
-                                isMastered
-                                  ? isMasteredSelected
-                                    ? 'border-emerald-500 bg-emerald-50 text-emerald-950 cursor-default'
-                                    : 'border-slate-200 bg-slate-50/70 text-slate-600 cursor-default'
-                                  : isSelected
-                                    ? 'border-primary bg-primary-light/60 text-slate-900 cursor-pointer'
-                                    : 'border-surface-border bg-white hover:bg-slate-50 text-slate-800 cursor-pointer'
-                              }`}
+                              className={`flex items-start gap-3 rounded-xl border px-4 py-3 min-h-[48px] transition-colors ${isMastered
+                                ? isMasteredSelected
+                                  ? 'border-emerald-500 bg-emerald-50 text-emerald-950 cursor-default'
+                                  : 'border-slate-200 bg-slate-50/70 text-slate-600 cursor-default'
+                                : isSelected
+                                  ? 'border-primary bg-primary-light/60 text-slate-900 cursor-pointer'
+                                  : 'border-surface-border bg-white hover:bg-slate-50 text-slate-800 cursor-pointer'
+                                }`}
                             >
                               <input
                                 id={inputId}
@@ -1035,18 +1031,16 @@ const WrongQuestions: React.FC = () => {
                         aria-expanded={isAiPanelOpen}
                         aria-label={isMastered ? 'Hỏi thêm AI' : 'Gợi ý AI'}
                         title={isMastered ? 'Hỏi thêm AI' : 'Gợi ý AI'}
-                        className={`group relative flex items-center justify-start h-[45px] border-0 cursor-pointer overflow-hidden transition-all duration-300 shadow-[2px_2px_10px_rgba(0,0,0,0.2)] bg-primary hover:bg-primary-dark text-white active:translate-x-[2px] active:translate-y-[2px] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:w-[45px] disabled:hover:rounded-full disabled:hover:bg-primary disabled:active:translate-x-0 disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2 ${
-                          isAiPanelOpen || isAskingAi
-                            ? 'w-[156px] rounded-[40px]'
-                            : 'w-[45px] rounded-full hover:w-[156px] hover:rounded-[40px] focus-visible:w-[156px] focus-visible:rounded-[40px]'
-                        }`}
+                        className={`group relative flex items-center justify-start h-[45px] border-0 cursor-pointer overflow-hidden transition-all duration-300 shadow-[2px_2px_10px_rgba(0,0,0,0.2)] bg-primary hover:bg-primary-dark text-white active:translate-x-[2px] active:translate-y-[2px] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:w-[45px] disabled:hover:rounded-full disabled:hover:bg-primary disabled:active:translate-x-0 disabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2 ${isAiPanelOpen || isAskingAi
+                          ? 'w-[156px] rounded-[40px]'
+                          : 'w-[45px] rounded-full hover:w-[156px] hover:rounded-[40px] focus-visible:w-[156px] focus-visible:rounded-[40px]'
+                          }`}
                       >
                         <span
-                          className={`flex items-center justify-center text-white transition-all duration-300 ${
-                            isAiPanelOpen || isAskingAi
-                              ? 'w-[44px] pl-3.5'
-                              : 'w-full group-hover:w-[44px] group-hover:pl-3.5 group-focus-visible:w-[44px] group-focus-visible:pl-3.5 group-disabled:w-full group-disabled:pl-0'
-                          }`}
+                          className={`flex items-center justify-center text-white transition-all duration-300 ${isAiPanelOpen || isAskingAi
+                            ? 'w-[44px] pl-3.5'
+                            : 'w-full group-hover:w-[44px] group-hover:pl-3.5 group-focus-visible:w-[44px] group-focus-visible:pl-3.5 group-disabled:w-full group-disabled:pl-0'
+                            }`}
                         >
                           {isAskingAi ? (
                             <RefreshCw size={17} className="animate-spin shrink-0" aria-hidden="true" />
@@ -1055,11 +1049,10 @@ const WrongQuestions: React.FC = () => {
                           )}
                         </span>
                         <span
-                          className={`absolute right-0 text-white text-sm font-semibold whitespace-nowrap overflow-hidden text-center transition-all duration-300 ${
-                            isAiPanelOpen || isAskingAi
-                              ? 'w-[112px] pr-3.5 opacity-100'
-                              : 'w-0 opacity-0 group-hover:w-[112px] group-hover:pr-3.5 group-hover:opacity-100 group-focus-visible:w-[112px] group-focus-visible:pr-3.5 group-focus-visible:opacity-100 group-disabled:w-0 group-disabled:pr-0 group-disabled:opacity-0'
-                          }`}
+                          className={`absolute right-0 text-white text-sm font-semibold whitespace-nowrap overflow-hidden text-center transition-all duration-300 ${isAiPanelOpen || isAskingAi
+                            ? 'w-[112px] pr-3.5 opacity-100'
+                            : 'w-0 opacity-0 group-hover:w-[112px] group-hover:pr-3.5 group-hover:opacity-100 group-focus-visible:w-[112px] group-focus-visible:pr-3.5 group-focus-visible:opacity-100 group-disabled:w-0 group-disabled:pr-0 group-disabled:opacity-0'
+                            }`}
                         >
                           {isMastered ? 'Hỏi thêm AI' : 'Gợi ý AI'}
                         </span>

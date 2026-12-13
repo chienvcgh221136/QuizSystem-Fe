@@ -14,6 +14,7 @@ import AdminUsers from './pages/admin/AdminUsers';
 import AdminQuestions from './pages/admin/AdminQuestions.tsx';
 import AdminChatbot from './pages/admin/AdminChatbot';
 import AllExams from './pages/user/AllExams';
+import ExamOverview from './pages/user/ExamOverview';
 import WrongQuestions from './pages/user/WrongQuestions';
 
 const getDefaultRouteForRole = (role?: string) =>
@@ -92,6 +93,8 @@ const App: React.FC = () => {
           <Route path="/user/history" element={<PrivateRoute roles={['User', 'Admin']}><ActiveExamGuard><History /></ActiveExamGuard></PrivateRoute>} />
 
           <Route path="/user/exams" element={<PrivateRoute roles={['User', 'Admin']}><ActiveExamGuard><AllExams /></ActiveExamGuard></PrivateRoute>} />
+          <Route path="/user/assigned-exams" element={<Navigate to="/user/exams?tab=assigned" replace />} />
+          <Route path="/user/exams/:examId" element={<PrivateRoute roles={['User', 'Admin']}><ActiveExamGuard><ExamOverview /></ActiveExamGuard></PrivateRoute>} />
           <Route path="/user/wrong-questions" element={<PrivateRoute roles={['User', 'Admin']}><ActiveExamGuard><WrongQuestions /></ActiveExamGuard></PrivateRoute>} />
 
           <Route path="/admin/dashboard" element={<PrivateRoute roles={['Admin']}><AdminDashboard /></PrivateRoute>} />

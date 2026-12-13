@@ -8,6 +8,7 @@ import {
   getAttemptStatusBadge,
   isCompletedAttemptStatus,
   resolveAttemptMetrics,
+  type UserExamItem,
 } from '../../api/services';
 import UserLayout from '../../layouts/UserLayout';
 import { Badge, BreathingHeadline, Toast } from '../../components/ui';
@@ -28,17 +29,7 @@ import {
 } from 'lucide-react';
 import './UserDashboard.css';
 
-interface Exam {
-  examId: number;
-  title: string;
-  description: string;
-  category: string;
-  level: string;
-  timeLimit: number;
-  totalScore: number;
-  status: string;
-  createdAt: string;
-}
+type Exam = UserExamItem;
 
 interface HistoryItem {
   resultId: number;
@@ -170,7 +161,6 @@ const UserDashboard: React.FC = () => {
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [startingId, setStartingId] = useState<number | null>(null);
   const [toast, setToast] = useState<{ message: string; variant: 'error' | 'info' } | null>(null);
   const [morphingExamId, setMorphingExamId] = useState<number | null>(null);
   const carouselRef = useRef<HTMLDivElement>(null);
@@ -262,31 +252,21 @@ const UserDashboard: React.FC = () => {
     [navigate]
   );
 
-  const handleStart = async (examId: number) => {
-    if (startingId !== null) return;
-    setStartingId(examId);
-    try {
-      const res = await examResultsApi.start(examId);
-      navigateWithCardMorph(examId, `/user/exam/${res.data.resultId}/${examId}`);
-    } catch (e: unknown) {
-      const err = e as {
-        response?: { data?: { resultId?: number; code?: string; message?: string } };
-      };
-      if (err.response?.data?.resultId) {
-        if (err.response.data.code === 'EXAM_ALREADY_ATTEMPTED') {
-          navigate(`/user/result/${err.response.data.resultId}`);
-        } else {
-          navigateWithCardMorph(examId, `/user/exam/${err.response.data.resultId}/${examId}`);
-        }
-      } else {
-        setToast({
-          variant: 'error',
-          message: err.response?.data?.message || 'Không thể bắt đầu bài thi. Vui lòng thử lại.',
-        });
-      }
-    } finally {
-      setStartingId(null);
+  const handleStart = (exam: Exam) => {
+    const attempt = attemptByExamId.get(exam.examId);
+    const attemptStatus = exam.attemptStatus ?? attempt?.status ?? null;
+    const resultId = exam.resultId ?? attempt?.resultId ?? null;
+
+    // Quy tắc 6.1: luôn ưu tiên attemptStatus trước availabilityStatus
+    if (attemptStatus === 'In_Progress' && resultId) {
+      navigateWithCardMorph(exam.examId, `/user/exam/${resultId}/${exam.examId}`);
+      return;
     }
+    if (isCompletedAttemptStatus(attemptStatus) && resultId) {
+      navigate(`/user/result/${resultId}`);
+      return;
+    }
+    navigateWithCardMorph(exam.examId, `/user/exams/${exam.examId}`);
   };
 
   const completedItems = history.filter((h) => isCompletedAttemptStatus(h.status));
@@ -427,11 +407,12 @@ const UserDashboard: React.FC = () => {
 
   const renderExamCard = (exam: Exam, key: string) => {
     const attempt = attemptByExamId.get(exam.examId);
-    const isCompleted = isCompletedAttemptStatus(attempt?.status);
-    const isInProgress = attempt?.status === 'In_Progress';
-    const isStarting = startingId === exam.examId;
+    const resolvedStatus = exam.attemptStatus ?? attempt?.status ?? null;
+    const isCompleted = isCompletedAttemptStatus(resolvedStatus);
+    const isInProgress = resolvedStatus === 'In_Progress';
     const { percentage: pct, passed } = resolveAttemptMetrics(attempt);
-    const statusBadge = getAttemptStatusBadge(attempt?.status);
+    const statusBadge = getAttemptStatusBadge(resolvedStatus);
+    const availability = exam.availabilityStatus || 'Open';
     const scorePct =
       attempt && isCompleted
         ? Math.min(
@@ -478,6 +459,8 @@ const UserDashboard: React.FC = () => {
             <Badge status="In_Progress" dot>
               Đang làm bài
             </Badge>
+          ) : exam.accessMode === 'Assigned' && (availability === 'Upcoming' || availability === 'Overdue') ? (
+            <Badge status={availability as 'Upcoming' | 'Overdue'} dot />
           ) : (
             <Badge status="NotStarted" />
           )}
@@ -519,27 +502,26 @@ const UserDashboard: React.FC = () => {
         <div className="flex items-center gap-2 mt-1">
           <button
             type="button"
-            disabled={isStarting}
-            onClick={() =>
-              isCompleted && attempt
-                ? navigate(`/user/result/${attempt.resultId}`)
-                : void handleStart(exam.examId)
-            }
+            onClick={() => handleStart(exam)}
             className={`qc-dash-card-btn exam-carousel-action flex-1 min-h-10 px-3 py-2 text-xs sm:text-sm font-semibold rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-60 ${
               isCompleted
                 ? 'bg-white border border-surface-border text-slate-800 hover:border-primary/40 hover:bg-primary-light/50 hover:text-primary-dark shadow-sm'
                 : isInProgress
                   ? 'bg-amber-600 hover:bg-amber-700 text-white shadow-sm'
-                  : 'bg-[#15803d] hover:bg-[#166534] text-white shadow-sm'
+                  : availability === 'Overdue'
+                    ? 'bg-red-50 hover:bg-red-100 text-red-700 border border-red-200'
+                    : 'bg-[#15803d] hover:bg-[#166534] text-white shadow-sm'
             }`}
           >
-            {isStarting
-              ? 'Đang mở...'
-              : isCompleted
-                ? 'Xem kết quả'
-                : isInProgress
-                  ? 'Tiếp tục'
-                  : 'Bắt đầu làm bài'}
+            {isCompleted
+              ? 'Xem kết quả'
+              : isInProgress
+                ? 'Tiếp tục'
+                : availability === 'Upcoming'
+                  ? 'Xem lịch mở'
+                  : availability === 'Overdue'
+                    ? 'Quá hạn'
+                    : 'Bắt đầu làm bài'}
           </button>
 
           {isCompleted && attempt && passed === false && (
