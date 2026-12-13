@@ -18,3 +18,6 @@ export type { GliderTabsProps, GliderTabItem, GliderTabTone } from './GliderTabs
 
 export { CountUp } from './CountUp';
 export type { CountUpProps } from './CountUp';
+
+export { MarkdownRenderer } from './MarkdownRenderer';
+export type { MarkdownRendererProps } from './MarkdownRenderer';

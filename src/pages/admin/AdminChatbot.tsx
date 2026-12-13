@@ -47,7 +47,7 @@ import {
 } from 'lucide-react';
 import { stripCreatedByAI } from '../../utils/strings';
 import { getImageUrl } from '../../utils/imageUrl';
-import { ConfirmDialog, GliderTabs, Modal, Toast } from '../../components/ui';
+import { ConfirmDialog, GliderTabs, MarkdownRenderer, Modal, Toast } from '../../components/ui';
 import './AdminChatbot.css';
 
 const FIXED_TOTAL_SCORE = 10;
@@ -1586,7 +1586,12 @@ const AdminChatbot: React.FC = () => {
                         <span className="text-xs font-semibold opacity-95 truncate">{msg.attachedFileName}</span>
                       </div>
                     )}
-                    {msg.text && <div>{msg.text}</div>}
+                    {msg.text &&
+                      (msg.role === 'ai' ? (
+                        <MarkdownRenderer content={msg.text} />
+                      ) : (
+                        <div>{msg.text}</div>
+                      ))}
                   </div>
                   {msg.fillSummary &&
                     (msg.fillSummary.autoFilledCount > 0 ||

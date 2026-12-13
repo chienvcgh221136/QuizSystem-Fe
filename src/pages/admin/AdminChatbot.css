@@ -96,6 +96,9 @@
   color: var(--color-text-main, #0f172a);
   border: 1px solid var(--color-surface-border, #e2e8f0);
   border-top-left-radius: 4px;
+  white-space: normal;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .message-wrapper.user .bubble {

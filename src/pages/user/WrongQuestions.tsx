@@ -6,7 +6,7 @@ import {
   type WrongQuestionItem,
 } from '../../api/services';
 import UserLayout from '../../layouts/UserLayout';
-import { Badge, Toast, type ToastData } from '../../components/ui';
+import { Badge, MarkdownRenderer, Toast, type ToastData } from '../../components/ui';
 import { getImageUrl } from '../../utils/imageUrl';
 import {
   AlertCircle,
@@ -1088,7 +1088,7 @@ const WrongQuestions: React.FC = () => {
 
                     {/* 1-Click AI Panel */}
                     {isAiPanelOpen && (
-                      <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 text-slate-800">
+                      <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 text-slate-800 min-w-0 max-w-full overflow-hidden">
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex items-center gap-2">
                             <Bot size={16} className="shrink-0 text-indigo-700" aria-hidden="true" />
@@ -1133,8 +1133,8 @@ const WrongQuestions: React.FC = () => {
                             <span>{aiError}</span>
                           </div>
                         ) : aiResponse ? (
-                          <div className="mt-2.5 text-sm leading-relaxed text-slate-800 whitespace-pre-line break-words">
-                            {aiResponse.answer}
+                          <div className="mt-2.5 text-sm leading-relaxed text-slate-800 min-w-0">
+                            <MarkdownRenderer content={aiResponse.answer} />
                           </div>
                         ) : null}
                       </div>
