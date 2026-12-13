@@ -1,6 +1,6 @@
 import React, { useCallback, useId, useState, useRef, useEffect } from 'react';
 import axios from 'axios';
-import Markdown from 'react-markdown';
+import { MarkdownRenderer } from '../../components/ui';
 import { chatbotApi, TutorStreamError, type TutorRequestPayload } from '../../api/services';
 import { useAuth } from '../../context/auth-context';
 import {
@@ -660,92 +660,37 @@ const UserChatbot: React.FC = () => {
     }
   };
 
-  const renderMarkdownText = (rawText: string) => {
-    return (
-      <Markdown
-        components={{
-          p: ({ children }) => (
-            <p className="mb-1.5 last:mb-0 whitespace-pre-wrap break-words">{children}</p>
-          ),
-          ul: ({ children }) => (
-            <ul className="list-disc pl-4 mb-1.5 last:mb-0 space-y-0.5">{children}</ul>
-          ),
-          ol: ({ children }) => (
-            <ol className="list-decimal pl-4 mb-1.5 last:mb-0 space-y-0.5">{children}</ol>
-          ),
-          li: ({ children }) => <li className="leading-relaxed">{children}</li>,
-          h1: ({ children }) => <p className="font-bold text-slate-900 mb-1">{children}</p>,
-          h2: ({ children }) => <p className="font-bold text-slate-900 mb-1">{children}</p>,
-          h3: ({ children }) => <p className="font-bold text-slate-900 mb-1">{children}</p>,
-          pre: ({ children }) => (
-            <pre className="bg-slate-900 text-slate-100 rounded-lg p-2.5 my-1.5 text-[12px] font-mono overflow-x-auto [&>code]:bg-transparent [&>code]:text-inherit [&>code]:p-0 [&>code]:rounded-none">
-              {children}
-            </pre>
-          ),
-          code: ({ children }) => (
-            <code className="bg-slate-100 text-slate-800 px-1 py-0.5 rounded text-[12px] font-mono">
-              {children}
-            </code>
-          ),
-          a: ({ href, children }) => {
-            const rawHref = (href ?? '').trim();
-            if (!rawHref) return <span>{children}</span>;
+  const handleCloseChatOnLink = useCallback(() => {
+    setIsOpen(false);
+  }, []);
 
-            if (/^https?:\/\//i.test(rawHref)) {
-              return (
-                <a
-                  href={rawHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-primary underline font-bold hover:text-primary-dark break-words focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded"
-                >
-                  {children}
-                </a>
-              );
-            }
-
-            if (rawHref.startsWith('/') || !rawHref.includes(':')) {
-              let toPath = rawHref.startsWith('/') ? rawHref : `/${rawHref}`;
-              if (toPath.startsWith('/exam/')) {
-                const examId = toPath.split('/').pop();
-                if (examId && /^\d+$/.test(examId)) {
-                  toPath = `/user/exams?examId=${examId}`;
-                }
-              }
-              return (
-                <Link
-                  to={toPath}
-                  onClick={() => setIsOpen(false)}
-                  className="text-primary underline font-bold hover:text-primary-dark break-words focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded"
-                >
-                  {children}
-                </Link>
-              );
-            }
-
-            return <span>{children}</span>;
-          },
-        }}
-      >
-        {rawText}
-      </Markdown>
-    );
-  };
+  const renderMarkdownText = (rawText: string, isStreaming = false) => (
+    <MarkdownRenderer
+      content={rawText}
+      isStreaming={isStreaming}
+      onInternalLinkClick={handleCloseChatOnLink}
+    />
+  );
 
   // Đưa Markdown thành link và Card kết quả / đề thi nếu có trong tin nhắn AI
-  const renderAiMessageText = (text: string) => {
+  const renderAiMessageText = (text: string, isStreaming = false) => {
     const cardRegex = /\[(CARD_RESULT|CARD_EXAM)\|([^|\]]+)\|([^|\]]+)\|([^|\]]*)\]/g;
     const parts = text.split(cardRegex);
 
     if (parts.length === 1) {
-      return renderMarkdownText(text);
+      return renderMarkdownText(text, isStreaming);
     }
 
     const elements: React.ReactNode[] = [];
     for (let i = 0; i < parts.length; i += 5) {
       const textSegment = parts[i];
       if (textSegment && textSegment.trim()) {
-        elements.push(<React.Fragment key={`md-${i}`}>{renderMarkdownText(textSegment)}</React.Fragment>);
+        const isLastSegment = i + 5 >= parts.length;
+        elements.push(
+          <React.Fragment key={`md-${i}`}>
+            {renderMarkdownText(textSegment, isStreaming && isLastSegment)}
+          </React.Fragment>
+        );
       }
 
       if (i + 1 < parts.length) {
@@ -1051,7 +996,7 @@ const UserChatbot: React.FC = () => {
                   <Bot size={14} />
                 </div>
                 <div className="px-3.5 py-2.5 rounded-[4px_14px_14px_14px] text-[13px] leading-relaxed shadow-sm min-w-0 break-words bg-surface-card border border-surface-border text-slate-800">
-                  {renderAiMessageText(streamingText)}
+                  {renderAiMessageText(streamingText, true)}
                   <span
                     aria-hidden="true"
                     className="inline-block w-1.5 h-3.5 bg-primary/70 ml-1 align-middle animate-pulse rounded-sm"
