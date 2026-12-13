@@ -20,7 +20,14 @@ export type QuizBadgeStatus =
   | 'Failed'
   | 'NotStarted'
   | 'Admin'
-  | 'User';
+  | 'User'
+  | 'Upcoming'
+  | 'Open'
+  | 'Overdue'
+  | 'Cancelled'
+  | 'Public'
+  | 'Assigned'
+  | 'Revoked';
 
 export type BadgeSize = 'sm' | 'md';
 
@@ -66,6 +73,13 @@ const STATUS_MAP: Record<QuizBadgeStatus, { variant: BadgeVariant; label: string
   NotStarted: { variant: 'neutral', label: 'Chưa bắt đầu' },
   Admin: { variant: 'primary', label: 'Admin' },
   User: { variant: 'info', label: 'User' },
+  Upcoming: { variant: 'info', label: 'Sắp mở' },
+  Open: { variant: 'success', label: 'Đang mở' },
+  Overdue: { variant: 'danger', label: 'Quá hạn' },
+  Cancelled: { variant: 'neutral', label: 'Đã hủy' },
+  Public: { variant: 'info', label: 'Công khai' },
+  Assigned: { variant: 'primary', label: 'Chỉ định' },
+  Revoked: { variant: 'neutral', label: 'Đã thu hồi' },
 };
 
 const SIZE_CLASSES: Record<BadgeSize, string> = {

@@ -37,6 +37,7 @@ export interface AdminExamItem {
   timeLimit: number;
   totalScore: number;
   status: string;
+  accessMode?: 'Public' | 'Assigned' | string;
   createdBy?: string;
   createdAt: string;
   approvedBy?: number | null;
@@ -44,6 +45,61 @@ export interface AdminExamItem {
   approvedByName?: string | null;
   questionCount?: number;
   attemptCount?: number;
+  activeAssignmentCount?: number;
+}
+
+export interface AssignmentScheduleSummary {
+  assignmentId: number;
+  title?: string | null;
+  openAt?: string | null;
+  dueAt?: string | null;
+}
+
+export interface UserExamItem {
+  examId: number;
+  title: string;
+  description?: string | null;
+  category: string;
+  level: string;
+  timeLimit: number;
+  totalScore: number;
+  status: string;
+  accessMode?: 'Public' | 'Assigned' | string;
+  createdAt: string;
+  questionCount?: number;
+  isAssignedToMe?: boolean;
+  attemptStatus?: ExamAttemptStatus | null;
+  resultId?: number | null;
+  openAt?: string | null;
+  dueAt?: string | null;
+  availabilityStatus?: 'Open' | 'Upcoming' | 'Overdue' | 'Cancelled' | string;
+  serverTime?: string | null;
+}
+
+export interface ExamOverviewResponse {
+  examId: number;
+  title: string;
+  description?: string | null;
+  category?: string | null;
+  level?: string | null;
+  timeLimit: number;
+  totalScore: number;
+  status: string;
+  accessMode: 'Public' | 'Assigned' | string;
+  questionCount: number;
+  isPreviewOnly: boolean;
+  canStart: boolean;
+  attemptStatus?: ExamAttemptStatus | null;
+  resultId?: number | null;
+  availabilityStatus: 'Open' | 'Upcoming' | 'Overdue' | 'Cancelled' | string;
+  focusedAssignment?: AssignmentScheduleSummary | null;
+  effectiveAssignments: AssignmentScheduleSummary[];
+  upcomingAssignments: AssignmentScheduleSummary[];
+  representativeAssignment?: AssignmentScheduleSummary | null;
+  effectiveDeadline?: string | null;
+  effectiveMaxDurationSeconds: number;
+  effectiveMaxDurationMinutes: number;
+  serverTime: string;
 }
 
 export interface AdminExamsPagedResponse {
@@ -61,7 +117,12 @@ export interface AdminExamsPagedResponse {
 }
 
 export const examsApi = {
-  getAll: () => api.get('/Exams'),
+  getAll: (params?: { assignedOnly?: boolean }) =>
+    api.get<UserExamItem[]>('/Exams', { params }),
+  getOverview: (id: number, assignmentId?: number) =>
+    api.get<ExamOverviewResponse>(`/Exams/${id}/overview`, {
+      params: assignmentId ? { assignmentId } : undefined,
+    }),
   getAdminList: (params?: AdminExamsQueryParams) =>
     api.get<AdminExamsPagedResponse>('/Exams/admin', { params }),
   getById: (id: number) => api.get(`/Exams/${id}`),
@@ -70,8 +131,10 @@ export const examsApi = {
   createFull: (data: object) => api.post('/Exams/full', data),
   updateFull: (id: number, data: object) => api.put(`/Exams/${id}/full`, data),
   update: (id: number, data: object) => api.put(`/Exams/${id}`, data),
-  approve: (id: number, payload?: { draftId?: string; expectedRevision?: number }) =>
+  approve: (id: number, payload?: { draftId?: string; expectedRevision?: number; accessMode?: 'Public' | 'Assigned' }) =>
     api.post(`/Exams/${id}/approve`, payload ?? undefined),
+  updateAccessMode: (id: number, accessMode: 'Public' | 'Assigned') =>
+    api.put(`/Exams/${id}/access-mode`, { accessMode }),
   archive: (id: number) => api.post(`/Exams/${id}/archive`),
   restore: (id: number) => api.post(`/Exams/${id}/restore`),
   delete: (id: number) => api.delete(`/Exams/${id}`),
@@ -328,6 +391,11 @@ export interface ActiveExamSessionResponse {
   examTitle?: string | null;
   exitCount?: number;
   remainingSeconds?: number;
+  isReadOnly?: boolean;
+  inGracePeriod?: boolean;
+  effectiveDeadline?: string | null;
+  serverTime?: string | null;
+  expiredResultId?: number;
 }
 
 export interface ExamExitResponse {
@@ -634,6 +702,181 @@ export const adminApi = {
 export const notificationsApi = {
   getAll: () => api.get('/Notifications'),
   markAllRead: () => api.post('/Notifications/mark-all-read'),
+};
+
+export interface StudentGroupItem {
+  groupId: number;
+  name: string;
+  description?: string | null;
+  isActive: boolean;
+  createdBy: number;
+  createdAt: string;
+  updatedAt?: string | null;
+  activeMemberCount: number;
+  activeAssignmentCount: number;
+}
+
+export interface StudentGroupMemberItem {
+  memberId: number;
+  userId: number;
+  username?: string | null;
+  fullName?: string | null;
+  email?: string | null;
+  isAccountActive: boolean;
+  addedBy?: number | null;
+  addedAt: string;
+}
+
+export interface StudentGroupDetail extends StudentGroupItem {
+  members: StudentGroupMemberItem[];
+}
+
+export const studentGroupsApi = {
+  getAll: () => api.get<StudentGroupItem[]>('/StudentGroups'),
+  getById: (id: number) => api.get<StudentGroupDetail>(`/StudentGroups/${id}`),
+  create: (payload: { name: string; description?: string; userIds?: number[] }) =>
+    api.post('/StudentGroups', payload),
+  update: (id: number, payload: { name: string; description?: string }) =>
+    api.put(`/StudentGroups/${id}`, payload),
+  delete: (id: number) => api.delete(`/StudentGroups/${id}`),
+  addMembers: (id: number, userIds: number[]) =>
+    api.post(`/StudentGroups/${id}/members`, { userIds }),
+  removeMember: (id: number, userId: number) =>
+    api.delete(`/StudentGroups/${id}/members/${userId}`),
+};
+
+export interface ExamAssignmentStats {
+  totalRecipients: number;
+  activeRecipientCount: number;
+  submittedCount: number;
+  expiredCount: number;
+  inProgressCount: number;
+  overdueCount: number;
+  overdueNotStartedCount: number;
+  overdueInProgressCount: number;
+  completedBeforeCount: number;
+  attemptedBeforeCount: number;
+  revokedCount: number;
+  notStartedCount: number;
+}
+
+export interface ExamAssignmentItem {
+  assignmentId: number;
+  examId: number;
+  title?: string | null;
+  openAt?: string | null;
+  dueAt?: string | null;
+  isActive: boolean;
+  availabilityStatus: 'Open' | 'Upcoming' | 'Overdue' | 'Cancelled' | string;
+  createdBy: number;
+  createdAt: string;
+  updatedAt?: string | null;
+  cancelledBy?: number | null;
+  cancelledAt?: string | null;
+  groupCount: number;
+  directUserCount: number;
+  groups: Array<{ groupId: number; name: string; isActive: boolean }>;
+  users: Array<{ userId: number; username?: string | null; fullName?: string | null; isActive: boolean }>;
+  stats: ExamAssignmentStats;
+}
+
+export interface ExamAssignmentsListResponse {
+  examId: number;
+  examTitle: string;
+  status: string;
+  accessMode: 'Public' | 'Assigned' | string;
+  timeLimit: number;
+  serverTime: string;
+  assignments: ExamAssignmentItem[];
+}
+
+export interface ExamAssignmentRecipientItem {
+  recipientId: number;
+  userId: number;
+  username?: string | null;
+  fullName?: string | null;
+  email?: string | null;
+  isAccountActive: boolean;
+  sourceType: 'Group' | 'Direct' | 'Both' | string;
+  isActive: boolean;
+  grantedAt: string;
+  revokedAt?: string | null;
+  revokedReason?: string | null;
+  status:
+    | 'Submitted'
+    | 'Expired'
+    | 'InProgress'
+    | 'Overdue'
+    | 'CompletedBeforeAssignment'
+    | 'AttemptedBefore'
+    | 'Revoked'
+    | 'NotStarted'
+    | string;
+  overdueType?: 'NotStarted' | 'InProgress' | null;
+  resultId?: number | null;
+  score?: number | null;
+  percentage?: number | null;
+  submitTime?: string | null;
+}
+
+export interface ExamAssignmentHistoryItem {
+  historyId: number;
+  recipientId: number;
+  userId?: number | null;
+  username?: string | null;
+  fullName?: string | null;
+  action: 'Granted' | 'Revoked' | 'SourceChanged' | string;
+  previousSourceType?: string | null;
+  newSourceType?: string | null;
+  reason?: string | null;
+  changedBy?: number | null;
+  changedByName?: string | null;
+  changedAt: string;
+}
+
+export interface ExamAssignmentDetail {
+  assignmentId: number;
+  examId: number;
+  examTitle?: string | null;
+  title?: string | null;
+  openAt?: string | null;
+  dueAt?: string | null;
+  isActive: boolean;
+  availabilityStatus: string;
+  createdBy: number;
+  createdAt: string;
+  updatedAt?: string | null;
+  cancelledBy?: number | null;
+  cancelledAt?: string | null;
+  serverTime: string;
+  stats: ExamAssignmentStats;
+  targets: {
+    groups: Array<{ groupId: number; name: string; isActive: boolean }>;
+    users: Array<{ userId: number; username?: string | null; fullName?: string | null; email?: string | null; isActive: boolean }>;
+  };
+  recipients: ExamAssignmentRecipientItem[];
+  history: ExamAssignmentHistoryItem[];
+}
+
+export interface UpsertExamAssignmentPayload {
+  title?: string | null;
+  openAt?: string | null;
+  dueAt?: string | null;
+  groupIds: number[];
+  userIds: number[];
+}
+
+export const examAssignmentsApi = {
+  getByExam: (examId: number) =>
+    api.get<ExamAssignmentsListResponse>(`/exams/${examId}/assignments`),
+  getDetail: (assignmentId: number) =>
+    api.get<ExamAssignmentDetail>(`/assignments/${assignmentId}`),
+  create: (examId: number, payload: UpsertExamAssignmentPayload) =>
+    api.post(`/exams/${examId}/assignments`, payload),
+  update: (assignmentId: number, payload: UpsertExamAssignmentPayload) =>
+    api.put(`/assignments/${assignmentId}`, payload),
+  cancel: (assignmentId: number) =>
+    api.post(`/assignments/${assignmentId}/cancel`),
 };
 
 export type ExamAttemptStatus = 'In_Progress' | 'Submitted' | 'Expired';

@@ -24,6 +24,7 @@ interface NotificationItem {
   message: string;
   type: string;
   targetId?: number;
+  assignmentId?: number | null;
   isRead: boolean;
   createdAt: string;
 }
@@ -555,7 +556,10 @@ const UserLayout = ({ children }: { children: ReactNode }) => {
   const handleNotificationClick = (n: NotificationItem) => {
     setIsOpen(false);
     if (n.type === 'Exam' && n.targetId) {
-      navigate(`/user/exams?examId=${n.targetId}`);
+      const targetUrl = n.assignmentId
+        ? `/user/exams/${n.targetId}?assignmentId=${n.assignmentId}`
+        : `/user/exams/${n.targetId}`;
+      navigate(targetUrl);
       return;
     }
     navigate('/user/exams');

@@ -349,15 +349,23 @@ const ExamTaking: React.FC = () => {
         return;
       }
 
-      const payload = Object.entries(answersRef.current).map(([qId, opt]) => ({
-        questionId: Number(qId),
-        selectedOption: opt,
-      }));
+      const payload = sessionBlockedRef.current
+        ? []
+        : Object.entries(answersRef.current).map(([qId, opt]) => ({
+            questionId: Number(qId),
+            selectedOption: opt,
+          }));
       await examResultsApi.submit(Number(resultId), payload);
       // Chờ 2 giây để user thấy overlay rồi redirect
       setTimeout(() => navigate(`/user/result/${resultId}`), 2000);
-    } catch (e) {
+    } catch (e: unknown) {
       console.error(e);
+      const err = e as { response?: { status?: number } };
+      if (err.response?.status === 404 || err.response?.status === 409) {
+        // Phiên thi có thể vừa được Worker chốt Expired -> chuyển thẳng sang kết quả
+        navigate(`/user/result/${resultId}`, { replace: true });
+        return;
+      }
       submittingRef.current = false;
       setSubmitting(false);
       setAutoSubmitError('Không thể tự động nộp bài do lỗi kết nối. Vui lòng thử nộp lại.');
@@ -391,16 +399,25 @@ const ExamTaking: React.FC = () => {
         return;
       }
 
-      const payload = Object.entries(answersRef.current).map(([qId, opt]) => ({
-        questionId: Number(qId),
-        selectedOption: opt,
-      }));
+      const payload = sessionBlockedRef.current
+        ? []
+        : Object.entries(answersRef.current).map(([qId, opt]) => ({
+            questionId: Number(qId),
+            selectedOption: opt,
+          }));
       await examResultsApi.submit(Number(resultId), payload);
       if (timerRef.current) clearInterval(timerRef.current);
       setShowSubmitConfirm(false);
       navigate(`/user/result/${resultId}`);
-    } catch (e) {
+    } catch (e: unknown) {
       console.error(e);
+      const err = e as { response?: { status?: number } };
+      if (err.response?.status === 404 || err.response?.status === 409) {
+        if (timerRef.current) clearInterval(timerRef.current);
+        setShowSubmitConfirm(false);
+        navigate(`/user/result/${resultId}`, { replace: true });
+        return;
+      }
       submittingRef.current = false;
       setSubmitting(false);
       setShowSubmitConfirm(false);
@@ -458,9 +475,10 @@ const ExamTaking: React.FC = () => {
         setExitCount(serverExitCount);
 
         const remaining = typeof data.remainingSeconds === 'number' ? Math.max(0, data.remainingSeconds) : 0;
-        setTimeLeft(remaining);
+        const isReadOnlySession = Boolean(data.isReadOnly) || Boolean(data.inGracePeriod) || remaining === 0;
+        setTimeLeft(isReadOnlySession ? 0 : remaining);
 
-        if (remaining === 0) {
+        if (isReadOnlySession) {
           endTimeRef.current = 0;
           sessionBlockedRef.current = true;
           blockReasonRef.current = 'time_expired';

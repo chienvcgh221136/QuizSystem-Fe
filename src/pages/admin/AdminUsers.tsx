@@ -32,9 +32,12 @@ import {
   Users as UsersIcon,
   ChevronLeft,
   ChevronRight,
+  Power,
+  Layers,
 } from 'lucide-react';
 import { Modal, ConfirmDialog, Toast, Badge, GliderTabs } from '../../components/ui';
 import ExcelUserImportModal from '../../components/admin/ExcelUserImportModal';
+import StudentGroupsTab from '../../components/admin/StudentGroupsTab';
 
 interface User {
   userId: number;
@@ -42,6 +45,7 @@ interface User {
   fullName?: string;
   email?: string;
   role: string;
+  isActive?: boolean;
   createdAt: string;
 }
 
@@ -103,7 +107,11 @@ const AdminUsers: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState(() => searchParams.get('search') ?? '');
+  const [sectionTab, setSectionTab] = useState<'users' | 'groups'>(() =>
+    searchParams.get('tab') === 'groups' ? 'groups' : 'users'
+  );
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('All');
+  const [togglingActiveId, setTogglingActiveId] = useState<number | null>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>('newest');
   const [currentPage, setCurrentPage] = useState(1);
 
@@ -212,11 +220,42 @@ const AdminUsers: React.FC = () => {
       setToast({ message: `Đã xóa tài khoản @${deleteTarget.username}.`, variant: 'success' });
       setDeleteTarget(null);
       await fetchUsers();
-    } catch (e) {
+    } catch (e: unknown) {
       console.error(e);
-      setToast({ message: 'Không thể xóa người dùng. Vui lòng thử lại.', variant: 'error' });
+      const axiosErr = e as { response?: { data?: { message?: string } } };
+      setToast({
+        message: axiosErr?.response?.data?.message || 'Không thể xóa người dùng. Vui lòng thử lại.',
+        variant: 'error',
+      });
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const handleToggleActive = async (target: User) => {
+    if (togglingActiveId !== null || isSelfUser(target)) return;
+    const nextActive = target.isActive === false;
+    setTogglingActiveId(target.userId);
+    try {
+      await usersApi.update(target.userId, {
+        ...target,
+        isActive: nextActive,
+      });
+      setToast({
+        message: nextActive
+          ? `Đã kích hoạt lại tài khoản @${target.username}.`
+          : `Đã vô hiệu hóa tài khoản @${target.username}.`,
+        variant: 'success',
+      });
+      await fetchUsers();
+    } catch (e: unknown) {
+      const axiosErr = e as { response?: { data?: { message?: string } } };
+      setToast({
+        message: axiosErr?.response?.data?.message || 'Không thể thay đổi trạng thái tài khoản.',
+        variant: 'error',
+      });
+    } finally {
+      setTogglingActiveId(null);
     }
   };
 
@@ -377,6 +416,34 @@ const AdminUsers: React.FC = () => {
           </div>
         </div>
 
+        {/* Top-level Section Tabs: Tài khoản / Nhóm học viên */}
+        <section aria-label="Chế độ quản lý người dùng và nhóm">
+          <GliderTabs<'users' | 'groups'>
+            ariaLabel="Chọn mục quản lý"
+            value={sectionTab}
+            onChange={(next) => setSectionTab(next)}
+            items={[
+              {
+                id: 'users',
+                label: 'Tài khoản người dùng',
+                count: loading ? '...' : users.length,
+                icon: <UsersIcon size={15} />,
+                tone: 'primary',
+              },
+              {
+                id: 'groups',
+                label: 'Nhóm học viên',
+                icon: <Layers size={15} />,
+                tone: 'blue',
+              },
+            ]}
+          />
+        </section>
+
+        {sectionTab === 'groups' ? (
+          <StudentGroupsTab users={users} onToast={setToast} />
+        ) : (
+        <>
         {/* Role Glider Tabs */}
         <section aria-label="Lọc người dùng theo vai trò">
           <GliderTabs<RoleFilter>
@@ -581,6 +648,24 @@ const AdminUsers: React.FC = () => {
                       </div>
 
                       <div className="flex items-center justify-end gap-2 pt-1">
+                        <Badge variant={user.isActive === false ? 'danger' : 'success'} dot>
+                          {user.isActive === false ? 'Vô hiệu hóa' : 'Hoạt động'}
+                        </Badge>
+                        {!isSelf && (
+                          <button
+                            type="button"
+                            disabled={togglingActiveId === user.userId}
+                            onClick={() => void handleToggleActive(user)}
+                            className={`px-2.5 py-1.5 text-xs font-semibold rounded-xl inline-flex items-center gap-1 transition-colors disabled:opacity-50 ${
+                              user.isActive === false
+                                ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
+                                : 'text-amber-700 bg-amber-50 hover:bg-amber-100'
+                            }`}
+                          >
+                            <Power size={13} aria-hidden="true" />
+                            <span>{user.isActive === false ? 'Kích hoạt' : 'Khóa'}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void openHistory(user)}
@@ -651,6 +736,12 @@ const AdminUsers: React.FC = () => {
                         scope="col"
                         className="px-6 py-3.5 text-left text-xs font-bold text-slate-600 uppercase tracking-wider"
                       >
+                        Trạng thái
+                      </th>
+                      <th
+                        scope="col"
+                        className="px-6 py-3.5 text-left text-xs font-bold text-slate-600 uppercase tracking-wider"
+                      >
                         Ngày tạo
                       </th>
                       <th
@@ -712,11 +803,36 @@ const AdminUsers: React.FC = () => {
                               {isAdminRole ? 'Admin' : 'Thí sinh'}
                             </Badge>
                           </td>
+                          <td className="px-6 py-3.5 whitespace-nowrap">
+                            <Badge variant={user.isActive === false ? 'danger' : 'success'} dot>
+                              {user.isActive === false ? 'Đã vô hiệu hóa' : 'Hoạt động'}
+                            </Badge>
+                          </td>
                           <td className="px-6 py-3.5 whitespace-nowrap text-sm text-slate-600 tabular-nums">
                             {new Date(user.createdAt).toLocaleDateString('vi-VN')}
                           </td>
                           <td className="px-6 py-3.5 whitespace-nowrap text-right text-sm font-medium">
                             <div className="flex items-center justify-end gap-1.5">
+                              {!isSelf && (
+                                <button
+                                  type="button"
+                                  disabled={togglingActiveId === user.userId}
+                                  onClick={() => void handleToggleActive(user)}
+                                  title={
+                                    user.isActive === false
+                                      ? 'Kích hoạt lại tài khoản'
+                                      : 'Vô hiệu hóa tài khoản'
+                                  }
+                                  className={`h-8 px-2.5 inline-flex items-center gap-1 text-xs font-semibold rounded-lg transition-colors disabled:opacity-50 ${
+                                    user.isActive === false
+                                      ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
+                                      : 'text-amber-800 bg-amber-50 hover:bg-amber-100'
+                                  }`}
+                                >
+                                  <Power size={13} aria-hidden="true" />
+                                  <span>{user.isActive === false ? 'Kích hoạt' : 'Vô hiệu hóa'}</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => void openHistory(user)}
@@ -798,6 +914,8 @@ const AdminUsers: React.FC = () => {
             </>
           )}
         </div>
+        </>
+        )}
 
         {/* User Create / Edit Modal */}
         <Modal

@@ -30,11 +30,13 @@ import {
   GripVertical,
   Eye,
   EyeOff,
+  CalendarClock,
 } from 'lucide-react';
 import { stripCreatedByAI } from '../../utils/strings';
 import { getImageUrl } from '../../utils/imageUrl';
 import { Modal, ConfirmDialog, Toast, Badge, GliderTabs } from '../../components/ui';
 import ExcelQuestionImportModal from '../../components/admin/ExcelQuestionImportModal';
+import ExamAssignmentsModal from '../../components/admin/ExamAssignmentsModal';
 
 const FIXED_TOTAL_SCORE = 10;
 const MIN_TIME_LIMIT = 15;
@@ -83,6 +85,7 @@ interface ExamFormState {
   level: string;
   timeLimit: number;
   status: string;
+  accessMode: 'Public' | 'Assigned';
   questionMode: 'auto' | 'manual';
   questionCount: number;
 }
@@ -188,6 +191,7 @@ const AdminExams: React.FC = () => {
     level: 'Trung cấp',
     timeLimit: 30,
     status: 'Draft',
+    accessMode: 'Public',
     questionMode: 'auto',
     questionCount: MIN_QUESTION_COUNT,
   });
@@ -214,9 +218,11 @@ const AdminExams: React.FC = () => {
   });
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
-  // Approve / Archive / Restore / Delete / Export state
+  // Approve / Archive / Restore / Delete / Export / Assign state
   const [approveTarget, setApproveTarget] = useState<Exam | null>(null);
+  const [approveAccessMode, setApproveAccessMode] = useState<'Public' | 'Assigned'>('Public');
   const [approving, setApproving] = useState(false);
+  const [assigningExam, setAssigningExam] = useState<Exam | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<Exam | null>(null);
   const [archiving, setArchiving] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<Exam | null>(null);
@@ -372,6 +378,7 @@ const AdminExams: React.FC = () => {
       level: 'Trung cấp',
       timeLimit: 30,
       status: 'Draft',
+      accessMode: 'Public',
       questionMode: 'auto',
       questionCount: MIN_QUESTION_COUNT,
     });
@@ -399,6 +406,7 @@ const AdminExams: React.FC = () => {
       level: LEVELS.includes(exam.level as (typeof LEVELS)[number]) ? exam.level : 'Trung cấp',
       timeLimit: Math.min(MAX_TIME_LIMIT, Math.max(MIN_TIME_LIMIT, exam.timeLimit || MIN_TIME_LIMIT)),
       status: exam.status || 'Draft',
+      accessMode: exam.accessMode === 'Assigned' ? 'Assigned' : 'Public',
       questionMode: 'manual',
       questionCount: 0,
     });
@@ -458,6 +466,7 @@ const AdminExams: React.FC = () => {
           timeLimit: form.timeLimit,
           totalScore: FIXED_TOTAL_SCORE,
           status: form.status,
+          accessMode: form.accessMode,
         });
         setToast({ message: 'Cập nhật đề thi thành công.', variant: 'success' });
       } else {
@@ -469,6 +478,7 @@ const AdminExams: React.FC = () => {
           timeLimit: form.timeLimit,
           totalScore: FIXED_TOTAL_SCORE,
           status: 'Draft',
+          accessMode: form.accessMode,
           questionCount: form.questionMode === 'auto' ? form.questionCount : 0,
         });
         const warning = res.data?.warning as string | undefined;
@@ -748,9 +758,15 @@ const AdminExams: React.FC = () => {
     if (!approveTarget) return;
     setApproving(true);
     try {
-      await examsApi.approve(approveTarget.examId);
+      await examsApi.approve(approveTarget.examId, { accessMode: approveAccessMode });
       setApproveTarget(null);
-      setToast({ message: 'Đã duyệt và xuất bản đề thi thành công.', variant: 'success' });
+      setToast({
+        message:
+          approveAccessMode === 'Assigned'
+            ? 'Đã duyệt đề thi ở chế độ Chỉ định. Bạn có thể bấm "Giao đề" để tạo đợt giao.'
+            : 'Đã duyệt và xuất bản đề thi công khai thành công.',
+        variant: 'success',
+      });
       await refresh();
     } catch (e) {
       console.error(e);
@@ -1308,6 +1324,12 @@ const AdminExams: React.FC = () => {
                         {/* Scannable Spec Pills */}
                         <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
                           <Badge variant="primary">{exam.category || 'Chung'}</Badge>
+                          <Badge status={exam.accessMode === 'Assigned' ? 'Assigned' : 'Public'} />
+                          {exam.accessMode === 'Assigned' && (exam.activeAssignmentCount ?? 0) > 0 && (
+                            <Badge variant="info">
+                              {exam.activeAssignmentCount} đợt giao
+                            </Badge>
+                          )}
                           <span
                             className={`px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${getLevelBadgeStyle(
                               exam.level
@@ -1388,12 +1410,27 @@ const AdminExams: React.FC = () => {
                           {exam.status === 'Draft' && (
                             <button
                               type="button"
-                              onClick={() => setApproveTarget(exam)}
+                              onClick={() => {
+                                setApproveAccessMode(exam.accessMode === 'Assigned' ? 'Assigned' : 'Public');
+                                setApproveTarget(exam);
+                              }}
                               aria-label={`Duyệt và đăng đề ${cleanTitle}`}
                               className="h-9 px-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
                             >
                               <CheckCircle2 size={14} aria-hidden="true" />
                               <span>Duyệt</span>
+                            </button>
+                          )}
+
+                          {exam.status === 'Published' && (
+                            <button
+                              type="button"
+                              onClick={() => setAssigningExam(exam)}
+                              aria-label={`Giao đề ${cleanTitle}`}
+                              className="h-9 px-3 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+                            >
+                              <CalendarClock size={14} aria-hidden="true" />
+                              <span>Giao đề</span>
                             </button>
                           )}
 
@@ -1514,11 +1551,17 @@ const AdminExams: React.FC = () => {
         isOpen={showModal}
         onClose={() => !saving && setShowModal(false)}
         title={editExam ? 'Chỉnh sửa đề thi' : 'Tạo đề thi mới'}
-        size="md"
+        subtitle={
+          editExam
+            ? 'Cập nhật thông tin cấu hình và chế độ hiển thị cho đề thi.'
+            : 'Thiết lập thông tin đề thi, chế độ hiển thị và cách khởi tạo câu hỏi.'
+        }
+        size="3xl"
+        bodyClassName="p-5 sm:p-7"
         closeOnBackdrop={!saving}
         closeOnEsc={!saving}
       >
-        <form onSubmit={handleSave} noValidate className="flex flex-col gap-4">
+        <form onSubmit={handleSave} noValidate className="flex flex-col gap-5">
           {formError && (
             <div
               role="alert"
@@ -1541,7 +1584,7 @@ const AdminExams: React.FC = () => {
               required
               maxLength={255}
               rows={2}
-              className={`${inputCls} leading-relaxed min-h-[60px] max-h-28 overflow-y-auto resize-y`}
+              className={`${inputCls} leading-relaxed min-h-[68px] max-h-32 overflow-y-auto resize-y`}
               value={form.title}
               onChange={(e) => setForm({ ...form, title: e.target.value.replace(/[\r\n]+/g, ' ') })}
               onKeyDown={(e) => {
@@ -1562,7 +1605,7 @@ const AdminExams: React.FC = () => {
             </label>
             <textarea
               id={descInputId}
-              className={`${inputCls} leading-relaxed min-h-[96px] max-h-48 overflow-y-auto resize-y`}
+              className={`${inputCls} leading-relaxed min-h-[112px] max-h-56 overflow-y-auto resize-y`}
               value={form.description}
               onChange={(e) => setForm({ ...form, description: e.target.value })}
               placeholder="Mô tả..."
@@ -1702,6 +1745,42 @@ const AdminExams: React.FC = () => {
           </div>
 
           <div>
+            <span className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+              Chế độ hiển thị (AccessMode)
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setForm({ ...form, accessMode: 'Public' })}
+                className={`py-3 px-4 rounded-xl border text-sm font-bold text-left transition-all ${
+                  form.accessMode === 'Public'
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                    : 'bg-surface-bg border-surface-border text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <div>Công khai (Public)</div>
+                <div className={`text-xs font-normal mt-1 ${form.accessMode === 'Public' ? 'text-blue-100' : 'text-slate-500'}`}>
+                  Mọi học viên đều thấy khi xuất bản
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setForm({ ...form, accessMode: 'Assigned' })}
+                className={`py-3 px-4 rounded-xl border text-sm font-bold text-left transition-all ${
+                  form.accessMode === 'Assigned'
+                    ? 'bg-primary text-white border-primary shadow-sm'
+                    : 'bg-surface-bg border-surface-border text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <div>Chỉ định (Assigned)</div>
+                <div className={`text-xs font-normal mt-1 ${form.accessMode === 'Assigned' ? 'text-white/85' : 'text-slate-500'}`}>
+                  Chỉ nhóm / học viên được giao đề
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <div>
             <label
               htmlFor={statusSelectId}
               className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5"
@@ -1740,11 +1819,11 @@ const AdminExams: React.FC = () => {
           </div>
 
           {!editExam && (
-            <div className="p-3.5 rounded-2xl border border-primary/20 bg-primary-light/20 space-y-3">
+            <div className="p-4 sm:p-5 rounded-2xl border border-primary/20 bg-primary-light/20 space-y-3.5">
               <div className="text-xs font-bold text-primary-dark uppercase tracking-wider">
                 Khởi tạo câu hỏi cho đề
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
                   role="radio"
@@ -1756,14 +1835,14 @@ const AdminExams: React.FC = () => {
                       questionCount: Math.max(MIN_QUESTION_COUNT, prev.questionCount || MIN_QUESTION_COUNT),
                     }))
                   }
-                  className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                  className={`flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                     form.questionMode === 'auto'
                       ? 'border-primary bg-surface-card ring-2 ring-primary/15 shadow-sm'
                       : 'border-surface-border bg-surface-card/70 hover:bg-surface-card'
                   }`}
                 >
-                  <span className="text-xs font-bold text-slate-900">Tự động bốc ngẫu nhiên</span>
-                  <span className="text-[11px] text-slate-500 leading-snug">
+                  <span className="text-sm font-bold text-slate-900">Tự động bốc ngẫu nhiên</span>
+                  <span className="text-xs text-slate-500 leading-snug">
                     Lấy từ Ngân hàng ({MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT} câu) theo danh mục &amp; cấp độ
                   </span>
                 </button>
@@ -1774,14 +1853,14 @@ const AdminExams: React.FC = () => {
                   onClick={() =>
                     setForm((prev) => ({ ...prev, questionMode: 'manual', questionCount: 0 }))
                   }
-                  className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                  className={`flex flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
                     form.questionMode === 'manual'
                       ? 'border-primary bg-surface-card ring-2 ring-primary/15 shadow-sm'
                       : 'border-surface-border bg-surface-card/70 hover:bg-surface-card'
                   }`}
                 >
-                  <span className="text-xs font-bold text-slate-900">Tạo Bản nháp 0 câu</span>
-                  <span className="text-[11px] text-slate-500 leading-snug">
+                  <span className="text-sm font-bold text-slate-900">Tạo Bản nháp 0 câu</span>
+                  <span className="text-xs text-slate-500 leading-snug">
                     Tự chọn thủ công từng câu hoặc Import Excel sau
                   </span>
                 </button>
@@ -1813,7 +1892,7 @@ const AdminExams: React.FC = () => {
             </div>
           )}
 
-          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 pt-2">
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 pt-4 border-t border-surface-border">
             <button
               type="button"
               disabled={saving}
@@ -2367,6 +2446,40 @@ const AdminExams: React.FC = () => {
                 </li>
                 <li className="text-emerald-700">Tổng điểm: {FIXED_TOTAL_SCORE} điểm</li>
               </ul>
+              {canApproveTarget && (
+                <div className="pt-2 border-t border-slate-100">
+                  <div className="text-xs font-bold text-slate-700 mb-1.5">Chọn chế độ xuất bản:</div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setApproveAccessMode('Public')}
+                      className={`px-3 py-2 rounded-lg border text-xs font-bold ${
+                        approveAccessMode === 'Public'
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      Công khai (Public)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setApproveAccessMode('Assigned')}
+                      className={`px-3 py-2 rounded-lg border text-xs font-bold ${
+                        approveAccessMode === 'Assigned'
+                          ? 'bg-primary text-white border-primary'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      Chỉ định (Assigned)
+                    </button>
+                  </div>
+                  {approveAccessMode === 'Assigned' && (
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Đề thi sẽ không hiển thị công khai và không gửi thông báo toàn hệ thống. Sau khi duyệt, hãy dùng nút <strong>Giao đề</strong> để tạo đợt giao.
+                    </p>
+                  )}
+                </div>
+              )}
               {!canApproveTarget && (
                 <p className="text-xs text-amber-700 font-medium pt-1">
                   {!approveTargetHasValidQuestions
@@ -2450,6 +2563,12 @@ const AdminExams: React.FC = () => {
         cancelLabel="Hủy"
         variant="danger"
         loading={deleting}
+      />
+      <ExamAssignmentsModal
+        exam={assigningExam}
+        onClose={() => setAssigningExam(null)}
+        onChanged={() => void refresh()}
+        onToast={setToast}
       />
     </AdminLayout>
   );
