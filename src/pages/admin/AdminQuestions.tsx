@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import AdminLayout from '../../layouts/AdminLayout';
 import { questionsApi } from '../../api/services';
@@ -26,10 +26,27 @@ import {
   LayoutList,
   List,
   ZoomIn,
+  Columns2,
+  Eye,
+  PenLine,
 } from 'lucide-react';
 import { getImageUrl } from '../../utils/imageUrl';
-import { Modal, ConfirmDialog, Toast, GliderTabs } from '../../components/ui';
+import {
+  Modal,
+  ConfirmDialog,
+  Toast,
+  GliderTabs,
+  QuestionContentRenderer,
+} from '../../components/ui';
 import ExcelQuestionImportModal from '../../components/admin/ExcelQuestionImportModal';
+import QuestionFormatToolbar from '../../components/admin/QuestionFormatToolbar';
+import QuestionLivePreview from '../../components/admin/QuestionLivePreview';
+import {
+  applyMarkdownFormat,
+  hasFormattingSyntax,
+  resolveFormatShortcut,
+  type MarkdownFormatAction,
+} from '../../utils/markdownInsert';
 
 interface Question {
   questionId: number;
@@ -161,6 +178,12 @@ const AdminQuestions: React.FC = () => {
   const [imageUploadError, setImageUploadError] = useState('');
   const [isDraggingImage, setIsDraggingImage] = useState(false);
   const [zoomedImage, setZoomedImage] = useState<{ src: string; alt: string } | null>(null);
+  const [editorLayout, setEditorLayout] = useState<'split' | 'edit' | 'preview'>('split');
+  const [activeOptionIdx, setActiveOptionIdx] = useState<number>(0);
+
+  const contentTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const explanationTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const optionInputRefs = useRef<Array<HTMLInputElement | null>>([null, null, null, null]);
 
   const [loadError, setLoadError] = useState('');
   const [toast, setToast] = useState<{
@@ -400,9 +423,53 @@ const AdminQuestions: React.FC = () => {
     }
   };
 
+  const restoreInputSelection = (
+    el: HTMLTextAreaElement | HTMLInputElement | null,
+    start: number,
+    end: number
+  ) => {
+    if (!el) return;
+    window.requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start, end);
+    });
+  };
+
+  const applyFormatToContent = (action: MarkdownFormatAction) => {
+    const el = contentTextareaRef.current;
+    const result = applyMarkdownFormat(form.content, el?.selectionStart, el?.selectionEnd, action);
+    setForm((prev) => ({ ...prev, content: result.nextValue }));
+    restoreInputSelection(el, result.nextSelectionStart, result.nextSelectionEnd);
+  };
+
+  const applyFormatToExplanation = (action: MarkdownFormatAction) => {
+    const el = explanationTextareaRef.current;
+    const result = applyMarkdownFormat(
+      form.explanation,
+      el?.selectionStart,
+      el?.selectionEnd,
+      action
+    );
+    setForm((prev) => ({ ...prev, explanation: result.nextValue }));
+    restoreInputSelection(el, result.nextSelectionStart, result.nextSelectionEnd);
+  };
+
+  const applyFormatToOption = (idx: number, action: MarkdownFormatAction) => {
+    const el = optionInputRefs.current[idx];
+    const currentValue = form.options[idx] ?? '';
+    const result = applyMarkdownFormat(currentValue, el?.selectionStart, el?.selectionEnd, action);
+    setForm((prev) => {
+      const nextOptions = [...prev.options];
+      nextOptions[idx] = result.nextValue;
+      return { ...prev, options: nextOptions };
+    });
+    restoreInputSelection(el, result.nextSelectionStart, result.nextSelectionEnd);
+  };
+
   const openEdit = (q: Question) => {
     setImageUploadError('');
     setFormError('');
+    setActiveOptionIdx(0);
     setEditingQ(q);
     const normalizedCorrect = (q.correctOption || 'A').trim().toUpperCase();
     const correctIdx = Math.max(0, Math.min(3, normalizedCorrect.charCodeAt(0) - 65));
@@ -424,6 +491,7 @@ const AdminQuestions: React.FC = () => {
   const openDuplicate = (q: Question) => {
     setImageUploadError('');
     setFormError('');
+    setActiveOptionIdx(0);
     setEditingQ(null);
     const normalizedCorrect = (q.correctOption || 'A').trim().toUpperCase();
     const correctIdx = Math.max(0, Math.min(3, normalizedCorrect.charCodeAt(0) - 65));
@@ -445,6 +513,7 @@ const AdminQuestions: React.FC = () => {
   const openCreate = () => {
     setImageUploadError('');
     setFormError('');
+    setActiveOptionIdx(0);
     setEditingQ(null);
     setUseCustomCategory(false);
     setCustomCategory('');
@@ -1010,13 +1079,18 @@ const AdminQuestions: React.FC = () => {
                           )}
                         </div>
 
-                        <h3
+                        <div
+                          role="heading"
+                          aria-level={3}
                           className={`text-slate-900 font-bold leading-relaxed break-words ${
                             isCompactCollapsed ? 'text-sm line-clamp-2' : 'text-[15px]'
                           }`}
                         >
-                          {q.content}
-                        </h3>
+                          <QuestionContentRenderer
+                            content={q.content}
+                            variant={isCompactCollapsed ? 'inline' : 'block'}
+                          />
+                        </div>
 
                         {isCompactCollapsed ? (
                           <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-600">
@@ -1076,8 +1150,8 @@ const AdminQuestions: React.FC = () => {
                                         >
                                           {letter}
                                         </span>
-                                        <span className="leading-relaxed break-words flex-1">
-                                          {text}
+                                        <span className="leading-relaxed break-words flex-1 min-w-0">
+                                          <QuestionContentRenderer content={text} variant="inline" />
                                         </span>
                                         {isCorrect && (
                                           <Check
@@ -1099,9 +1173,9 @@ const AdminQuestions: React.FC = () => {
                                   className="shrink-0 mt-0.5 text-sky-600"
                                   aria-hidden="true"
                                 />
-                                <div className="min-w-0 leading-relaxed">
-                                  <span className="font-bold text-sky-900">Giải thích: </span>
-                                  <span>{q.explanation}</span>
+                                <div className="min-w-0 flex-1 leading-relaxed space-y-1">
+                                  <div className="font-bold text-sky-900">Giải thích:</div>
+                                  <QuestionContentRenderer content={q.explanation} variant="block" />
                                 </div>
                               </div>
                             )}
@@ -1218,13 +1292,55 @@ const AdminQuestions: React.FC = () => {
           isOpen={showModal}
           onClose={() => !saving && setShowModal(false)}
           title={editingQ ? `Sửa câu hỏi #${editingQ.questionId}` : 'Tạo câu hỏi mới'}
-          subtitle="Hỗ trợ kéo thả hoặc dán ảnh trực tiếp bằng Ctrl+V vào biểu mẫu"
-          size="2xl"
+          subtitle="Hỗ trợ định dạng Markdown, công thức LaTeX và kéo thả / dán ảnh trực tiếp (Ctrl+V)"
+          size={editorLayout === 'split' ? '5xl' : '2xl'}
           headerIcon={<Database size={20} aria-hidden="true" />}
           closeOnBackdrop={!saving}
           closeOnEsc={!saving}
         >
-          <form onSubmit={handleSave} onPaste={handleModalPaste} className="space-y-4">
+          <form onSubmit={handleSave} onPaste={handleModalPaste} noValidate className="space-y-4">
+            {/* Chuyển chế độ Soạn thảo / Song song / Xem trước */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-surface-border/70">
+              <span className="text-[11px] font-semibold text-slate-500">
+                Phím tắt: <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[10px] font-mono text-slate-700">Ctrl+B</kbd> đậm ·{' '}
+                <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[10px] font-mono text-slate-700">Ctrl+I</kbd> nghiêng ·{' '}
+                <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[10px] font-mono text-slate-700">Ctrl+E</kbd> code ·{' '}
+                <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded text-[10px] font-mono text-slate-700">Ctrl+M</kbd> công thức
+              </span>
+              <div
+                role="tablist"
+                aria-label="Chế độ hiển thị trình soạn câu hỏi"
+                className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 border border-surface-border"
+              >
+                {(
+                  [
+                    { id: 'split', label: 'Song song', icon: Columns2 },
+                    { id: 'edit', label: 'Soạn thảo', icon: PenLine },
+                    { id: 'preview', label: 'Xem trước', icon: Eye },
+                  ] as const
+                ).map(({ id, label, icon: Icon }) => {
+                  const active = editorLayout === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setEditorLayout(id)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+                        active
+                          ? 'bg-white text-primary shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Icon size={12} aria-hidden="true" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {formError && (
               <div
                 role="alert"
@@ -1239,22 +1355,49 @@ const AdminQuestions: React.FC = () => {
               </div>
             )}
 
-            <div>
-              <label
-                htmlFor={contentInputId}
-                className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5"
+            <div
+              className={
+                editorLayout === 'split'
+                  ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start'
+                  : 'space-y-4'
+              }
+            >
+              {/* Cột soạn thảo */}
+              <div
+                className={`${editorLayout === 'split' ? 'lg:col-span-7' : ''} ${
+                  editorLayout === 'preview' ? 'hidden' : 'space-y-4'
+                }`}
               >
-                Nội dung câu hỏi
-              </label>
-              <textarea
-                id={contentInputId}
-                required
-                placeholder="Nhập đề bài hoặc câu hỏi..."
-                className="w-full px-4 py-3 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 transition-all min-h-[100px]"
-                value={form.content}
-                onChange={(e) => setForm({ ...form, content: e.target.value })}
-              />
-            </div>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor={contentInputId}
+                    className="block text-xs font-bold text-slate-700 uppercase tracking-wider"
+                  >
+                    Nội dung câu hỏi
+                  </label>
+                  <QuestionFormatToolbar
+                    mode="block"
+                    disabled={saving}
+                    showHelpToggle
+                    onAction={applyFormatToContent}
+                  />
+                  <textarea
+                    ref={contentTextareaRef}
+                    id={contentInputId}
+                    required
+                    placeholder="Nhập đề bài hoặc câu hỏi... (Hỗ trợ Markdown, mã nguồn và công thức LaTeX như $x^2 + 1$)"
+                    className="w-full px-4 py-3 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 transition-all min-h-[115px] font-sans leading-relaxed"
+                    value={form.content}
+                    onChange={(e) => setForm({ ...form, content: e.target.value })}
+                    onKeyDown={(e) => {
+                      const action = resolveFormatShortcut(e);
+                      if (action) {
+                        e.preventDefault();
+                        applyFormatToContent(action);
+                      }
+                    }}
+                  />
+                </div>
 
             {/* Ảnh đính kèm câu hỏi */}
             <div>
@@ -1450,69 +1593,137 @@ const AdminQuestions: React.FC = () => {
               <legend className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                 Các đáp án (Tích chọn đáp án đúng)
               </legend>
+              <QuestionFormatToolbar
+                mode="inline"
+                disabled={saving}
+                targetLabel={`Đáp án ${String.fromCharCode(65 + activeOptionIdx)}`}
+                onAction={(action) => applyFormatToOption(activeOptionIdx, action)}
+              />
               {form.options.map((opt, idx) => {
                 const letter = String.fromCharCode(65 + idx);
                 const isSelected = form.correctOption === idx;
+                const isActiveField = activeOptionIdx === idx;
+                const showInlineMiniPreview =
+                  editorLayout === 'edit' && hasFormattingSyntax(opt);
                 return (
                   <div
                     key={idx}
-                    className={`flex items-center gap-3 p-2 rounded-xl border transition-all ${
+                    className={`rounded-xl border transition-all ${
                       isSelected
                         ? 'bg-primary-light/70 border-primary shadow-sm'
-                        : 'bg-surface-bg border-surface-border'
+                        : isActiveField
+                          ? 'bg-surface-card border-primary/50'
+                          : 'bg-surface-bg border-surface-border'
                     }`}
                   >
-                    <label className="flex items-center cursor-pointer p-1.5">
+                    <div className="flex items-center gap-3 p-2">
+                      <label className="flex items-center cursor-pointer p-1.5">
+                        <input
+                          type="radio"
+                          name="correctOption"
+                          checked={isSelected}
+                          onChange={() => setForm({ ...form, correctOption: idx })}
+                          aria-label={`Chọn ${letter} làm đáp án đúng`}
+                          className="w-4 h-4 accent-primary"
+                        />
+                      </label>
+                      <span className="text-xs font-bold text-slate-700 w-4">{letter}</span>
                       <input
-                        type="radio"
-                        name="correctOption"
-                        checked={isSelected}
-                        onChange={() => setForm({ ...form, correctOption: idx })}
-                        aria-label={`Chọn ${letter} làm đáp án đúng`}
-                        className="w-4 h-4 accent-primary"
+                        ref={(el) => {
+                          optionInputRefs.current[idx] = el;
+                        }}
+                        type="text"
+                        required={idx < 2 || isSelected}
+                        aria-label={`Nội dung đáp án ${letter}`}
+                        placeholder={
+                          idx < 2
+                            ? `Nhập đáp án ${letter}...`
+                            : `Nhập đáp án ${letter} (tùy chọn)...`
+                        }
+                        className="flex-1 min-w-0 bg-transparent border-none text-sm text-slate-900 focus:outline-none placeholder:text-slate-400"
+                        value={opt}
+                        onFocus={() => setActiveOptionIdx(idx)}
+                        onChange={(e) => {
+                          const newOpts = [...form.options];
+                          newOpts[idx] = e.target.value;
+                          setForm({ ...form, options: newOpts });
+                        }}
+                        onKeyDown={(e) => {
+                          const action = resolveFormatShortcut(e);
+                          if (action) {
+                            e.preventDefault();
+                            applyFormatToOption(idx, action);
+                          }
+                        }}
                       />
-                    </label>
-                    <span className="text-xs font-bold text-slate-700 w-4">{letter}</span>
-                    <input
-                      type="text"
-                      required={idx < 2 || isSelected}
-                      aria-label={`Nội dung đáp án ${letter}`}
-                      placeholder={
-                        idx < 2 ? `Nhập đáp án ${letter}...` : `Nhập đáp án ${letter} (tùy chọn)...`
-                      }
-                      className="flex-1 min-w-0 bg-transparent border-none text-sm text-slate-900 focus:outline-none placeholder:text-slate-400"
-                      value={opt}
-                      onChange={(e) => {
-                        const newOpts = [...form.options];
-                        newOpts[idx] = e.target.value;
-                        setForm({ ...form, options: newOpts });
-                      }}
-                    />
-                    {isSelected && (
-                      <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary text-white text-[10px] font-bold shrink-0">
-                        <Check size={10} aria-hidden="true" />
-                        Đáp án đúng
-                      </span>
+                      {isSelected && (
+                        <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary text-white text-[10px] font-bold shrink-0">
+                          <Check size={10} aria-hidden="true" />
+                          Đáp án đúng
+                        </span>
+                      )}
+                    </div>
+                    {showInlineMiniPreview && (
+                      <div className="px-3.5 pb-2 pt-1 border-t border-surface-border/60 text-xs text-slate-700 flex items-baseline gap-1.5">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
+                          Hiển thị:
+                        </span>
+                        <QuestionContentRenderer content={opt} variant="inline" />
+                      </div>
                     )}
                   </div>
                 );
               })}
             </fieldset>
 
-            <div>
+            <div className="space-y-1.5">
               <label
                 htmlFor={explanationInputId}
-                className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5"
+                className="block text-xs font-bold text-slate-700 uppercase tracking-wider"
               >
                 Giải thích đáp án (Tùy chọn)
               </label>
+              <QuestionFormatToolbar
+                mode="block"
+                disabled={saving}
+                onAction={applyFormatToExplanation}
+              />
               <textarea
+                ref={explanationTextareaRef}
                 id={explanationInputId}
-                className="w-full px-4 py-3 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 transition-all min-h-[80px]"
-                placeholder="Giải thích tại sao đáp án này đúng..."
+                className="w-full px-4 py-3 bg-surface-bg border border-surface-border rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 transition-all min-h-[85px] leading-relaxed"
+                placeholder="Giải thích tại sao đáp án này đúng... (Hỗ trợ công thức, mã nguồn, bảng và danh sách)"
                 value={form.explanation}
                 onChange={(e) => setForm({ ...form, explanation: e.target.value })}
+                onKeyDown={(e) => {
+                  const action = resolveFormatShortcut(e);
+                  if (action) {
+                    e.preventDefault();
+                    applyFormatToExplanation(action);
+                  }
+                }}
               />
+            </div>
+              </div>
+
+              {/* Cột Xem trước trực tiếp (Live Preview) */}
+              {editorLayout !== 'edit' && (
+                <div
+                  className={
+                    editorLayout === 'split' ? 'lg:col-span-5 lg:sticky lg:top-0' : ''
+                  }
+                >
+                  <QuestionLivePreview
+                    content={form.content}
+                    options={form.options}
+                    correctOption={form.correctOption}
+                    explanation={form.explanation}
+                    category={useCustomCategory ? customCategory : form.category}
+                    level={form.level}
+                    imageUrl={form.imageUrl}
+                  />
+                </div>
+              )}
             </div>
 
             <div className="pt-3 flex flex-col-reverse sm:flex-row gap-2.5">
@@ -1690,7 +1901,9 @@ const AdminQuestions: React.FC = () => {
                   tác.
                 </p>
                 <p className="text-xs text-slate-500 line-clamp-2 italic">
-                  "{deleteTarget.content}"
+                  &ldquo;
+                  <QuestionContentRenderer content={deleteTarget.content} variant="inline" />
+                  &rdquo;
                 </p>
               </div>
             ) : (

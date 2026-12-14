@@ -21,3 +21,9 @@ export type { CountUpProps } from './CountUp';
 
 export { MarkdownRenderer } from './MarkdownRenderer';
 export type { MarkdownRendererProps } from './MarkdownRenderer';
+
+export { QuestionContentRenderer } from './QuestionContentRenderer';
+export type { QuestionContentRendererProps } from './QuestionContentRenderer';
+
+export { ExcelUploadDropzone } from './ExcelUploadDropzone';
+export type { ExcelUploadDropzoneProps } from './ExcelUploadDropzone';

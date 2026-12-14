@@ -7,7 +7,7 @@ import {
 } from '../../api/services';
 import { getImageUrl } from '../../utils/imageUrl';
 import UserLayout from '../../layouts/UserLayout';
-import { Badge } from '../../components/ui';
+import { Badge, QuestionContentRenderer } from '../../components/ui';
 import {
   CheckCircle2,
   XCircle,
@@ -406,9 +406,9 @@ const ExamResult: React.FC = () => {
                       <span className="w-7 h-7 rounded-full bg-surface-muted border border-surface-border flex items-center justify-center text-xs font-bold text-slate-700 shrink-0">
                         {a.questionOrder ?? idx + 1}
                       </span>
-                      <p className="flex-1 text-sm font-semibold text-slate-900 leading-relaxed break-words">
-                        {a.content}
-                      </p>
+                      <div className="flex-1 min-w-0 text-sm font-semibold text-slate-900 leading-relaxed break-words">
+                        <QuestionContentRenderer content={a.content} variant="block" />
+                      </div>
                       {a.isCorrect ? (
                         <Badge variant="success">Đúng</Badge>
                       ) : isBlank ? (
@@ -460,7 +460,9 @@ const ExamResult: React.FC = () => {
                             <span className="w-6 h-6 rounded-full border border-surface-border flex items-center justify-center text-xs font-bold bg-surface-card shrink-0">
                               {opt}
                             </span>
-                            <span className="flex-1 min-w-0 break-words">{String(val)}</span>
+                            <span className="flex-1 min-w-0 break-words">
+                              <QuestionContentRenderer content={String(val)} variant="inline" />
+                            </span>
                             {isCorrectOpt && (
                               <span className="text-[11px] font-bold bg-emerald-600 text-white px-2.5 py-0.5 rounded-full shrink-0">
                                 Đáp án đúng
@@ -476,9 +478,9 @@ const ExamResult: React.FC = () => {
                       })}
                     </div>
                     {a.explanation && String(a.explanation).trim() !== '' && (
-                      <div className="mt-3 rounded-xl bg-slate-50 border border-surface-border px-3.5 py-2.5 text-xs text-slate-700 leading-relaxed">
-                        <span className="font-bold text-slate-800">Giải thích: </span>
-                        {a.explanation}
+                      <div className="mt-3 rounded-xl bg-slate-50 border border-surface-border px-3.5 py-2.5 text-xs text-slate-700 leading-relaxed space-y-1">
+                        <div className="font-bold text-slate-800">Giải thích:</div>
+                        <QuestionContentRenderer content={String(a.explanation)} variant="block" />
                       </div>
                     )}
                     <div className="mt-3 flex justify-end">

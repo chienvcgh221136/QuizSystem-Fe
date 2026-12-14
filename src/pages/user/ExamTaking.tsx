@@ -2,7 +2,7 @@ import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import api from '../../api/client';
 import { examResultsApi, type SaveAnswerPayload } from '../../api/services';
-import { ConfirmDialog, Toast } from '../../components/ui';
+import { ConfirmDialog, QuestionContentRenderer, Toast } from '../../components/ui';
 import {
   Clock,
   Send,
@@ -1224,9 +1224,17 @@ const ExamTaking: React.FC = () => {
                         </button>
                       </div>
 
-                      <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-relaxed break-words">
-                        {q.questionContent}
-                      </h2>
+                      <div
+                        role="heading"
+                        aria-level={2}
+                        className="text-base sm:text-lg font-bold text-slate-900 leading-relaxed break-words"
+                      >
+                        <QuestionContentRenderer
+                          content={q.questionContent}
+                          variant="block"
+                          allowCodeCopy={false}
+                        />
+                      </div>
 
                       {q.imageUrl && (
                         <button
@@ -1293,7 +1301,7 @@ const ExamTaking: React.FC = () => {
                                     isSelected ? 'text-primary-dark' : 'text-slate-800'
                                   }`}
                                 >
-                                  {label}
+                                  <QuestionContentRenderer content={label} variant="inline" />
                                 </span>
                               </button>
                             );

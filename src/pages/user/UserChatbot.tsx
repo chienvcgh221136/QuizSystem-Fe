@@ -625,7 +625,7 @@ const UserChatbot: React.FC = () => {
 
   const handleCopyMessage = async (text: string, idx: number) => {
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(sanitizeTutorDisplayText(text));
       setCopiedIdx(idx);
       window.setTimeout(() => {
         setCopiedIdx((prev) => (prev === idx ? null : prev));
@@ -672,8 +672,36 @@ const UserChatbot: React.FC = () => {
     />
   );
 
+  const sanitizeTutorDisplayText = (rawText: string) => {
+    const internalTagTestRegex =
+      /\[(?:PRACTICE_Q[^\]]*|ResultId\s*=\s*\d+|ĐỀ THI ĐANG XEM[^\]]*|NGUỒN_GIẢNG_BÀI|HÌNH_ẢNH|TRỐNG)\]\s*:?|<\/?(?:student_memory|strict_rules)>/i;
+    if (!internalTagTestRegex.test(rawText)) return rawText;
+    const internalTagReplaceRegex =
+      /\[(?:PRACTICE_Q[^\]]*|ResultId\s*=\s*\d+|ĐỀ THI ĐANG XEM[^\]]*|NGUỒN_GIẢNG_BÀI|HÌNH_ẢNH|TRỐNG)\]\s*:?|<\/?(?:student_memory|strict_rules)>/gi;
+    return rawText
+      .split('\n')
+      .map((line) => {
+        if (!internalTagTestRegex.test(line)) return line;
+        const leadingMatch = line.match(/^[ \t]*/);
+        const indent = leadingMatch ? leadingMatch[0] : '';
+        const cleaned = line
+          .slice(indent.length)
+          .replace(internalTagReplaceRegex, ' ')
+          .replace(/[ \t]{2,}/g, ' ')
+          .replace(/[ \t]+([.,;:!?)\]\u00bb\u201d])/g, '$1')
+          .replace(/([([\u00ab\u201c])[ \t]+/g, '$1')
+          .replace(/[ \t]*\(\s*\)/g, '')
+          .trim();
+        return cleaned ? indent + cleaned : '';
+      })
+      .join('\n')
+      .replace(/(\r?\n){3,}/g, '\n\n')
+      .trim();
+  };
+
   // Đưa Markdown thành link và Card kết quả / đề thi nếu có trong tin nhắn AI
-  const renderAiMessageText = (text: string, isStreaming = false) => {
+  const renderAiMessageText = (rawText: string, isStreaming = false) => {
+    const text = sanitizeTutorDisplayText(rawText);
     const cardRegex = /\[(CARD_RESULT|CARD_EXAM)\|([^|\]]+)\|([^|\]]+)\|([^|\]]*)\]/g;
     const parts = text.split(cardRegex);
 

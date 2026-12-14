@@ -6,7 +6,13 @@ import {
   type WrongQuestionItem,
 } from '../../api/services';
 import UserLayout from '../../layouts/UserLayout';
-import { Badge, MarkdownRenderer, Toast, type ToastData } from '../../components/ui';
+import {
+  Badge,
+  MarkdownRenderer,
+  QuestionContentRenderer,
+  Toast,
+  type ToastData,
+} from '../../components/ui';
 import { getImageUrl } from '../../utils/imageUrl';
 import {
   AlertCircle,
@@ -903,12 +909,14 @@ const WrongQuestions: React.FC = () => {
                   )}
 
                   {/* Question Content */}
-                  <h2
+                  <div
                     id={`question-title-${item.questionId}`}
-                    className="text-base font-bold text-slate-900 leading-relaxed whitespace-pre-line break-words mb-4"
+                    role="heading"
+                    aria-level={2}
+                    className="text-base font-bold text-slate-900 leading-relaxed break-words mb-4"
                   >
-                    {item.content}
-                  </h2>
+                    <QuestionContentRenderer content={item.content} variant="block" />
+                  </div>
 
                   {imageUrl && (
                     <div className="mb-4">
@@ -961,9 +969,9 @@ const WrongQuestions: React.FC = () => {
                                 onChange={() => handleSelectOption(item.questionId, optKey)}
                                 className="mt-1 h-4 w-4 shrink-0 accent-[#1B8F3D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                               />
-                              <span className="text-sm leading-relaxed break-words flex-1">
+                              <span className="text-sm leading-relaxed break-words flex-1 min-w-0">
                                 <strong className="font-bold mr-1.5">{optKey}.</strong>
-                                {optionText}
+                                <QuestionContentRenderer content={optionText} variant="inline" />
                               </span>
                             </label>
                           );
@@ -1009,9 +1017,9 @@ const WrongQuestions: React.FC = () => {
                               className="mt-0.5 shrink-0 text-emerald-700"
                               aria-hidden="true"
                             />
-                            <div className="whitespace-pre-line break-words">
-                              <strong className="font-semibold">Giải thích: </strong>
-                              {item.explanation}
+                            <div className="min-w-0 flex-1 break-words space-y-1">
+                              <div className="font-semibold">Giải thích:</div>
+                              <QuestionContentRenderer content={item.explanation} variant="block" />
                             </div>
                           </div>
                         ) : (

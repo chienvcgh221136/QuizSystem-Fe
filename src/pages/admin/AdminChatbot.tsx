@@ -47,7 +47,14 @@ import {
 } from 'lucide-react';
 import { stripCreatedByAI } from '../../utils/strings';
 import { getImageUrl } from '../../utils/imageUrl';
-import { ConfirmDialog, GliderTabs, MarkdownRenderer, Modal, Toast } from '../../components/ui';
+import {
+  ConfirmDialog,
+  GliderTabs,
+  MarkdownRenderer,
+  Modal,
+  QuestionContentRenderer,
+  Toast,
+} from '../../components/ui';
 import './AdminChatbot.css';
 
 const FIXED_TOTAL_SCORE = 10;
@@ -2601,13 +2608,16 @@ const AdminChatbot: React.FC = () => {
                               )}
                             </div>
 
-                            <p
+                            <div
                               className={`text-sm font-bold text-slate-900 leading-relaxed break-words ${
                                 isCompactCollapsed ? 'line-clamp-2 text-[13px]' : 'mb-2.5'
                               }`}
                             >
-                              {q.text}
-                            </p>
+                              <QuestionContentRenderer
+                                content={q.text}
+                                variant={isCompactCollapsed ? 'inline' : 'block'}
+                              />
+                            </div>
 
                             {isCompactCollapsed ? (
                               <div className="mt-1.5 flex items-center gap-2 text-[11px]">
@@ -2660,8 +2670,8 @@ const AdminChatbot: React.FC = () => {
                                           >
                                             {letter}
                                           </span>
-                                          <span className="flex-1 leading-relaxed break-words">
-                                            {opt}
+                                          <span className="flex-1 min-w-0 leading-relaxed break-words">
+                                            <QuestionContentRenderer content={opt} variant="inline" />
                                           </span>
                                           {isCorrect && (
                                             <Check
