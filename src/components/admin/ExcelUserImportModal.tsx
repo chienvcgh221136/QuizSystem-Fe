@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useRef, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -11,7 +11,6 @@ import {
   FileSpreadsheet,
   KeyRound,
   Loader2,
-  Upload,
   XCircle,
 } from 'lucide-react';
 import {
@@ -20,7 +19,7 @@ import {
   type UserExcelImportPreviewResponse,
   type UserExcelImportPreviewRow,
 } from '../../api/services';
-import { ConfirmDialog, GliderTabs, Modal } from '../ui';
+import { ConfirmDialog, ExcelUploadDropzone, GliderTabs, Modal } from '../ui';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5MB
 const MAX_PASSWORD_BYTES = 72;
@@ -76,8 +75,6 @@ const ExcelUserImportModalInner: React.FC<ExcelUserImportModalProps> = ({
   const [commitResult, setCommitResult] = useState<UserExcelImportCommitResponse | null>(null);
   const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const fileInputId = useId();
   const defaultPasswordId = useId();
 
   const busy = previewing || saving || downloadingTemplate;
@@ -117,36 +114,16 @@ const ExcelUserImportModalInner: React.FC<ExcelUserImportModalProps> = ({
     setCurrentPage(1);
   };
 
-  const validatePickedFile = (file: File | null) => {
-    if (!file) return;
-    if (!file.name.toLowerCase().endsWith('.xlsx')) {
-      setSelectedFile(null);
-      resetPreviewState();
-      setErrorMsg('Chỉ hỗ trợ file Excel định dạng .xlsx. Vui lòng dùng đúng file mẫu.');
-      return;
-    }
-    if (file.size > MAX_FILE_BYTES) {
-      setSelectedFile(null);
-      resetPreviewState();
-      setErrorMsg('File Excel vượt quá dung lượng tối đa 5MB.');
-      return;
-    }
+  const handleFileAccepted = (file: File) => {
     setSelectedFile(file);
     resetPreviewState();
     setErrorMsg('');
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] ?? null;
-    e.target.value = '';
-    validatePickedFile(file);
-  };
-
-  const handleDrop = (e: React.DragEvent<HTMLLabelElement>) => {
-    e.preventDefault();
-    if (busy) return;
-    const file = e.dataTransfer.files?.[0] ?? null;
-    validatePickedFile(file);
+  const handleFileValidationError = (message: string) => {
+    setSelectedFile(null);
+    resetPreviewState();
+    setErrorMsg(message);
   };
 
   const handleDefaultPasswordChange = (value: string) => {
@@ -495,48 +472,16 @@ const ExcelUserImportModalInner: React.FC<ExcelUserImportModalProps> = ({
               </div>
 
               {/* Upload dropzone */}
-              <label
-                htmlFor={fileInputId}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={handleDrop}
-                className={`block w-full border-2 border-dashed rounded-2xl p-6 sm:p-8 text-center cursor-pointer transition-all focus-within:ring-2 focus-within:ring-primary/40 ${
-                  selectedFile
-                    ? 'border-primary bg-primary-light/40'
-                    : 'border-surface-border hover:border-primary/50 hover:bg-primary-light/20'
-                }`}
-              >
-                <input
-                  ref={fileInputRef}
-                  id={fileInputId}
-                  type="file"
-                  accept=".xlsx"
-                  disabled={busy}
-                  className="sr-only"
-                  onChange={handleFileChange}
-                />
-                {selectedFile ? (
-                  <div className="flex flex-col items-center gap-2">
-                    <div className="w-12 h-12 rounded-2xl bg-primary-light text-primary flex items-center justify-center">
-                      <FileSpreadsheet size={24} aria-hidden="true" />
-                    </div>
-                    <p className="font-bold text-slate-900 break-all">{selectedFile.name}</p>
-                    <p className="text-sm text-slate-600">{(selectedFile.size / 1024).toFixed(0)} KB</p>
-                    <p className="text-xs font-semibold text-primary">Nhấn để đổi file Excel khác</p>
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center gap-3">
-                    <div className="w-14 h-14 rounded-2xl bg-surface-muted text-slate-500 flex items-center justify-center">
-                      <Upload size={26} aria-hidden="true" />
-                    </div>
-                    <div>
-                      <p className="font-bold text-slate-800">Kéo thả hoặc nhấn để chọn file Excel</p>
-                      <p className="text-sm text-slate-500 mt-1">
-                        Chỉ hỗ trợ định dạng .xlsx — Tối đa 5MB (1.000 học sinh/lần)
-                      </p>
-                    </div>
-                  </div>
-                )}
-              </label>
+              <ExcelUploadDropzone
+                selectedFile={selectedFile}
+                maxBytes={MAX_FILE_BYTES}
+                maxSizeLabel="5 MB"
+                hintText=".xlsx · tối đa 1.000 học sinh/lần"
+                disabled={busy}
+                ariaLabel="Tải lên file Excel danh sách học sinh định dạng .xlsx"
+                onFileAccepted={handleFileAccepted}
+                onValidationError={handleFileValidationError}
+              />
             </>
           ) : hasHeaderError ? (
             /* Structural HeaderError State: Disable selection & commit, require new file/preview */

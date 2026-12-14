@@ -34,7 +34,14 @@ import {
 } from 'lucide-react';
 import { stripCreatedByAI } from '../../utils/strings';
 import { getImageUrl } from '../../utils/imageUrl';
-import { Modal, ConfirmDialog, Toast, Badge, GliderTabs } from '../../components/ui';
+import {
+  Modal,
+  ConfirmDialog,
+  Toast,
+  Badge,
+  GliderTabs,
+  QuestionContentRenderer,
+} from '../../components/ui';
 import ExcelQuestionImportModal from '../../components/admin/ExcelQuestionImportModal';
 import ExamAssignmentsModal from '../../components/admin/ExamAssignmentsModal';
 
@@ -124,7 +131,9 @@ const OptionRow = ({ letter, text, isCorrect }: { letter: string; text?: string;
       >
         {letter}
       </span>
-      <span className="leading-relaxed flex-1">{text}</span>
+      <span className="leading-relaxed flex-1 min-w-0 break-words">
+        <QuestionContentRenderer content={text} variant="inline" />
+      </span>
       {isCorrect && <Check size={12} className="ml-auto shrink-0 mt-0.5 text-green-600" />}
     </div>
   );
@@ -2119,13 +2128,16 @@ const AdminExams: React.FC = () => {
                             <span className="w-6 h-6 rounded-lg bg-primary-light text-primary-dark text-[11px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5 tabular-nums">
                               {realIdx + 1}
                             </span>
-                            <p
-                              className={`flex-1 text-sm font-semibold text-slate-900 leading-snug break-words ${
+                            <div
+                              className={`flex-1 min-w-0 text-sm font-semibold text-slate-900 leading-snug break-words ${
                                 compactManageQuestions ? 'line-clamp-2' : ''
                               }`}
                             >
-                              {q.content}
-                            </p>
+                              <QuestionContentRenderer
+                                content={q.content}
+                                variant={compactManageQuestions ? 'inline' : 'block'}
+                              />
+                            </div>
                             <div className="flex items-center gap-1 shrink-0">
                               <button
                                 type="button"
@@ -2302,13 +2314,16 @@ const AdminExams: React.FC = () => {
                         className="border border-surface-border rounded-xl bg-surface-card shadow-sm flex flex-col gap-2.5 p-3.5 hover:border-blue-300 transition-all"
                       >
                         <div className="flex items-start gap-2.5">
-                          <p
-                            className={`flex-1 text-sm font-semibold text-slate-900 leading-snug break-words ${
+                          <div
+                            className={`flex-1 min-w-0 text-sm font-semibold text-slate-900 leading-snug break-words ${
                               compactManageQuestions ? 'line-clamp-2' : ''
                             }`}
                           >
-                            {q.content}
-                          </p>
+                            <QuestionContentRenderer
+                              content={q.content}
+                              variant={compactManageQuestions ? 'inline' : 'block'}
+                            />
+                          </div>
                           <button
                             type="button"
                             disabled={busyQuestionId === q.questionId || isAtMaxQuestions}

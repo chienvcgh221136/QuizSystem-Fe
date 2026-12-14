@@ -1,0 +1,42 @@
+/* QuestionContentRenderer styles (builds on shared MarkdownRenderer KaTeX & highlight styles) */
+.qc-q-block {
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+
+.qc-q-inline {
+  display: inline;
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+
+.qc-q-inline-p {
+  display: inline;
+}
+
+.qc-q-inline-p + .qc-q-inline-p {
+  display: block;
+  margin-top: 0.25rem;
+}
+
+/* Keep **bold** clearly distinguishable even inside bold question headings */
+.font-bold .qc-q-strong {
+  font-weight: 850;
+}
+
+/* Balanced KaTeX sizing inside answer options & compact views */
+.qc-q-inline .katex {
+  font-size: 1.03em;
+  line-height: 1.2;
+}
+
+/* Compact code block spacing in question cards & explanations */
+.qc-q-block .qc-md-code-pre {
+  font-weight: 400;
+}
+
+.qc-q-block table {
+  font-weight: 400;
+}

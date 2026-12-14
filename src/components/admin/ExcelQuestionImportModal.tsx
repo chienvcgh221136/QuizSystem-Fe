@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useRef, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -6,7 +6,6 @@ import {
   FileSpreadsheet,
   Image as ImageIcon,
   Loader2,
-  Upload,
   XCircle,
 } from 'lucide-react';
 import {
@@ -16,7 +15,7 @@ import {
   type ExcelImportPreviewRow,
 } from '../../api/services';
 import { getImageUrl } from '../../utils/imageUrl';
-import { GliderTabs, Modal } from '../ui';
+import { ExcelUploadDropzone, GliderTabs, Modal, QuestionContentRenderer } from '../ui';
 
 const LEVELS = ['Sơ cấp', 'Trung cấp', 'Cao cấp'] as const;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -87,8 +86,6 @@ const ExcelQuestionImportModalInner: React.FC<ExcelQuestionImportModalProps> = (
   const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
   const [statusFilter, setStatusFilter] = useState<'all' | 'valid' | 'duplicate' | 'invalid'>('all');
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const fileInputId = useId();
   const categorySelectId = useId();
   const customCategoryInputId = useId();
   const levelSelectId = useId();
@@ -128,36 +125,16 @@ const ExcelQuestionImportModalInner: React.FC<ExcelQuestionImportModalProps> = (
   const exceedsExamLimit = examId !== undefined && selectedRows.size > effectiveRemainingSlots;
   const busy = previewing || saving || downloadingTemplate;
 
-  const validatePickedFile = (file: File | null) => {
-    if (!file) return;
-    const lowerName = file.name.toLowerCase();
-    if (!lowerName.endsWith('.xlsx')) {
-      setSelectedFile(null);
-      setErrorMsg('Chỉ hỗ trợ file Excel định dạng .xlsx. Vui lòng dùng đúng file mẫu.');
-      return;
-    }
-    if (file.size > MAX_FILE_BYTES) {
-      setSelectedFile(null);
-      setErrorMsg('File Excel vượt quá dung lượng tối đa 20MB.');
-      return;
-    }
+  const handleFileAccepted = (file: File) => {
     setSelectedFile(file);
     setPreviewResult(null);
     setSelectedRows(new Set());
     setErrorMsg('');
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] ?? null;
-    e.target.value = '';
-    validatePickedFile(file);
-  };
-
-  const handleDrop = (e: React.DragEvent<HTMLLabelElement>) => {
-    e.preventDefault();
-    if (busy) return;
-    const file = e.dataTransfer.files?.[0] ?? null;
-    validatePickedFile(file);
+  const handleFileValidationError = (message: string) => {
+    setSelectedFile(null);
+    setErrorMsg(message);
   };
 
   const handleDownloadTemplate = async () => {
@@ -408,51 +385,16 @@ const ExcelQuestionImportModalInner: React.FC<ExcelQuestionImportModalProps> = (
             )}
 
             {/* Upload dropzone */}
-            <label
-              htmlFor={fileInputId}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={handleDrop}
-              className={`block w-full border-2 border-dashed rounded-2xl p-6 sm:p-8 text-center cursor-pointer transition-all focus-within:ring-2 focus-within:ring-primary/40 ${
-                selectedFile
-                  ? 'border-primary bg-primary-light/40'
-                  : 'border-surface-border hover:border-primary/50 hover:bg-primary-light/20'
-              }`}
-            >
-              <input
-                ref={fileInputRef}
-                id={fileInputId}
-                type="file"
-                accept=".xlsx"
-                className="sr-only"
-                onChange={handleFileChange}
-              />
-              {selectedFile ? (
-                <div className="flex flex-col items-center gap-2">
-                  <div className="w-12 h-12 rounded-2xl bg-primary-light text-primary flex items-center justify-center">
-                    <FileSpreadsheet size={24} aria-hidden="true" />
-                  </div>
-                  <p className="font-bold text-slate-900 break-all">{selectedFile.name}</p>
-                  <p className="text-sm text-slate-600">
-                    {(selectedFile.size / 1024).toFixed(0)} KB
-                  </p>
-                  <p className="text-xs font-semibold text-primary">Nhấn để đổi file Excel khác</p>
-                </div>
-              ) : (
-                <div className="flex flex-col items-center gap-3">
-                  <div className="w-14 h-14 rounded-2xl bg-surface-muted text-slate-500 flex items-center justify-center">
-                    <Upload size={26} aria-hidden="true" />
-                  </div>
-                  <div>
-                    <p className="font-bold text-slate-800">
-                      Kéo thả hoặc nhấn để chọn file Excel
-                    </p>
-                    <p className="text-sm text-slate-500 mt-1">
-                      Chỉ hỗ trợ định dạng .xlsx — Tối đa 20MB (1000 câu/lần)
-                    </p>
-                  </div>
-                </div>
-              )}
-            </label>
+            <ExcelUploadDropzone
+              selectedFile={selectedFile}
+              maxBytes={MAX_FILE_BYTES}
+              maxSizeLabel="20 MB"
+              hintText=".xlsx · tối đa 1.000 câu/lần"
+              disabled={busy}
+              ariaLabel="Tải lên file Excel câu hỏi định dạng .xlsx"
+              onFileAccepted={handleFileAccepted}
+              onValidationError={handleFileValidationError}
+            />
 
             {/* Default metadata fallbacks */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -740,9 +682,17 @@ const ExcelQuestionImportModalInner: React.FC<ExcelQuestionImportModalProps> = (
                           </td>
                           <td className="p-2.5 border-b border-surface-border align-top space-y-1.5">
                             <div className="flex items-start gap-2 flex-wrap">
-                              <p className="font-bold text-slate-900 leading-snug break-words flex-1 min-w-0">
-                                {row.content || <span className="italic text-slate-400">(Trống)</span>}
-                              </p>
+                              <div className="font-bold text-slate-900 leading-snug break-words flex-1 min-w-0">
+                                {row.content ? (
+                                  <QuestionContentRenderer
+                                    content={row.content}
+                                    variant="block"
+                                    allowCodeCopy={false}
+                                  />
+                                ) : (
+                                  <span className="italic text-slate-400">(Trống)</span>
+                                )}
+                              </div>
                               {(row.imageUrl || row.imageBase64) && (
                                 <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-bold">
                                   <ImageIcon size={10} aria-hidden="true" /> Có ảnh
@@ -779,7 +729,8 @@ const ExcelQuestionImportModalInner: React.FC<ExcelQuestionImportModalProps> = (
                                         : 'bg-surface-bg border-surface-border text-slate-700'
                                     }`}
                                   >
-                                    {opt.letter}. {opt.text}
+                                    <span className="font-bold mr-1">{opt.letter}.</span>
+                                    <QuestionContentRenderer content={opt.text} variant="inline" />
                                   </div>
                                 ))}
                             </div>

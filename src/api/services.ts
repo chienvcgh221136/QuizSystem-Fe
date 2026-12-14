@@ -646,7 +646,7 @@ export const chatbotApi = {
               if (evt.type === 'delta' && typeof evt.content === 'string') {
                 fullText += evt.content;
                 onDelta(evt.content);
-              } else if (evt.type === 'done' && typeof evt.message === 'string' && !fullText) {
+              } else if (evt.type === 'done' && typeof evt.message === 'string' && evt.message.trim()) {
                 fullText = evt.message;
               } else if (evt.type === 'error') {
                 throw new TutorStreamError(
