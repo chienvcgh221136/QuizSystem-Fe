@@ -3,13 +3,16 @@ import { useNavigate } from 'react-router-dom';
 import AdminLayout from '../../layouts/AdminLayout';
 import {
   chatbotApi,
+  examAssignmentsApi,
   examsApi,
   questionsApi,
+  type AdminExamItem,
   type BankInventoryDto,
   type FillSummaryDto,
   type SuggestedActionDto,
 } from '../../api/services';
 import { useAuth } from '../../context/auth-context';
+import { getSessionScopeFromToken } from '../../utils/authSession';
 import {
   Send,
   Bot,
@@ -41,9 +44,13 @@ import {
   Grid2X2,
   Image as ImageIcon,
   AlertCircle,
+  AlertTriangle,
   ArrowUp,
   Database,
   RefreshCw,
+  CalendarClock,
+  Globe,
+  Lock,
 } from 'lucide-react';
 import { stripCreatedByAI } from '../../utils/strings';
 import { getImageUrl } from '../../utils/imageUrl';
@@ -55,6 +62,7 @@ import {
   QuestionContentRenderer,
   Toast,
 } from '../../components/ui';
+import ExamAssignmentsModal from '../../components/admin/ExamAssignmentsModal';
 import './AdminChatbot.css';
 
 const FIXED_TOTAL_SCORE = 10;
@@ -97,6 +105,7 @@ interface DraftExam {
   levelDistribution?: Record<string, number>;
   imageQuestionCount?: number;
   status?: string;
+  accessMode?: 'Public' | 'Assigned';
   timeLimit?: number;
   totalScore?: number;
   questions?: QuestionDraft[];
@@ -104,12 +113,16 @@ interface DraftExam {
   createdByAI?: boolean;
   fromFileImport?: boolean;
   importSummary?: FileImportSummary | null;
+  isTruncated?: boolean;
+  truncationWarning?: string | null;
 }
 
 interface Msg {
   role: 'user' | 'ai';
   text: string;
   hasDraft?: boolean;
+  isError?: boolean;
+  isTruncated?: boolean;
   attachedFileName?: string;  // file attachment shown as card in bubble
   inventory?: BankInventoryDto | null;
   suggestedActions?: SuggestedActionDto[];
@@ -133,6 +146,10 @@ interface ChatbotResponseDraft {
   message?: string;
   response?: string;
   warning?: string | null;
+  isTruncated?: boolean;
+  finishReason?: string | null;
+  retryAfterSeconds?: number;
+  code?: string;
   questionCountRequested?: number;
   questionCountActual?: number;
   questionCountAdjusted?: boolean;
@@ -346,6 +363,8 @@ const buildDraftFromResponse = (data: unknown) => {
     totalScore: parsed.totalScore || responseLike.totalScore,
     examId: parsed.examId || responseLike.examId || parsed.linkedExamId || responseLike.linkedExamId || undefined,
     warning: parsed.warning || responseLike.warning || null,
+    isTruncated: Boolean(parsed.isTruncated || responseLike.isTruncated),
+    finishReason: parsed.finishReason ?? responseLike.finishReason ?? null,
     importSummary: parsed.importSummary || responseLike.importSummary || null,
     fillSummary: parsed.fillSummary || responseLike.fillSummary || null,
     inventory: parsed.inventory || responseLike.inventory || null,
@@ -397,9 +416,32 @@ const hasDraftQuestionIssue = (q: QuestionDraft): boolean => {
 };
 
 const getApiErrorMessage = (err: unknown, fallback: string): string => {
-  const axiosErr = err as { response?: { data?: { message?: string; title?: string; error?: string } } };
+  const axiosErr = err as {
+    response?: {
+      status?: number;
+      headers?: Record<string, string | undefined>;
+      data?: { message?: string; title?: string; error?: string; retryAfterSeconds?: number };
+    };
+  };
   const msg = axiosErr?.response?.data?.message || axiosErr?.response?.data?.title || axiosErr?.response?.data?.error;
-  return typeof msg === 'string' && msg.trim() ? msg.trim() : fallback;
+  const retryHeader = axiosErr?.response?.headers?.['retry-after'];
+  const retrySeconds =
+    typeof axiosErr?.response?.data?.retryAfterSeconds === 'number'
+      ? axiosErr.response.data.retryAfterSeconds
+      : retryHeader
+        ? Number.parseInt(retryHeader, 10)
+        : undefined;
+  const base = typeof msg === 'string' && msg.trim() ? msg.trim() : fallback;
+  if (
+    axiosErr?.response?.status === 429 &&
+    typeof retrySeconds === 'number' &&
+    Number.isFinite(retrySeconds) &&
+    retrySeconds > 0 &&
+    !base.includes(String(retrySeconds))
+  ) {
+    return `${base} (Vui lòng thử lại sau khoảng ${retrySeconds} giây).`;
+  }
+  return base;
 };
 
 const INITIAL_AI_GREETING: Msg = {
@@ -407,12 +449,16 @@ const INITIAL_AI_GREETING: Msg = {
   text: 'Xin chào! Tôi đã sẵn sàng giúp bạn chọn lọc và soạn bản thảo đề thi. Hôm nay bạn muốn tạo đề cho chủ đề nào?',
 };
 
-const AdminChatbot: React.FC = () => {
+interface AdminChatbotContentProps {
+  messagesStorageKey: string;
+  draftStorageKey: string;
+}
+
+const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
+  messagesStorageKey,
+  draftStorageKey,
+}) => {
   const navigate = useNavigate();
-  const { user } = useAuth();
-  const userStorageSuffix = (user?.username || 'admin').toLowerCase();
-  const messagesStorageKey = `quiz_chat_messages_${userStorageSuffix}`;
-  const draftStorageKey = `quiz_draft_exam_${userStorageSuffix}`;
 
   const chatInputId = useId();
   const settingTitleId = useId();
@@ -505,8 +551,10 @@ const AdminChatbot: React.FC = () => {
   const [savingAction, setSavingAction] = useState<'draft' | 'publish' | null>(null);
   const publishing = savingAction !== null;
   const [showPublishConfirm, setShowPublishConfirm] = useState(false);
+  const [publishAccessMode, setPublishAccessMode] = useState<'Public' | 'Assigned'>('Assigned');
+  const [assignTarget, setAssignTarget] = useState<AdminExamItem | null>(null);
   const [highlightDraft, setHighlightDraft] = useState(false);
-  const [toast, setToast] = useState<{message: string, type: 'success' | 'error' | 'info'} | null>(null);
+  const [toast, setToast] = useState<{message: string, type: 'success' | 'error' | 'warning' | 'info'} | null>(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [draftExpanded, setDraftExpanded] = useState(false);
   const [draftViewMode, setDraftViewMode] = useState<'detailed' | 'compact'>('detailed');
@@ -531,7 +579,7 @@ const AdminChatbot: React.FC = () => {
     totalScore: FIXED_TOTAL_SCORE,
   });
 
-  const showToast = (message: string, type: 'success' | 'error' | 'info' = 'info') => {
+  const showToast = (message: string, type: 'success' | 'error' | 'warning' | 'info' = 'info') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 5000);
   };
@@ -733,8 +781,14 @@ const AdminChatbot: React.FC = () => {
 
     try {
       const res = await examsApi.parseVisionSmart(fd);
-      const rawQuestions: Array<{ text?: string; Text?: string; options?: string[]; Options?: string[]; answer?: string; Answer?: string; imageUrl?: string | null; ImageUrl?: string | null }> =
-        res.data?.questions ?? [];
+      const visionTruncated = Boolean(res.data?.isTruncated);
+      const visionWarning =
+        typeof res.data?.warning === 'string' && res.data.warning.trim()
+          ? res.data.warning.trim()
+          : visionTruncated
+            ? 'Một hoặc nhiều phần của tài liệu đã chạm giới hạn độ dài đầu ra của Vision AI; danh sách câu hỏi có thể bị thiếu câu ở cuối phần.'
+            : '';
+      const rawQuestions = res.data?.questions ?? [];
 
       const normalizedQuestions: QuestionDraft[] = rawQuestions
         .map(q => ({
@@ -747,8 +801,8 @@ const AdminChatbot: React.FC = () => {
         .filter(q => q.text.length > 0);
 
       if (normalizedQuestions.length === 0) {
-        const emptyMsg = 'Vision AI không tìm thấy câu hỏi trắc nghiệm nào trong tệp.';
-        setMessages(prev => [...prev, { role: 'ai', text: `⚠️ ${emptyMsg}` }]);
+        const emptyMsg = visionWarning || 'Vision AI không tìm thấy câu hỏi trắc nghiệm nào trong tệp.';
+        setMessages(prev => [...prev, { role: 'ai', text: `⚠️ ${emptyMsg}`, isError: true }]);
         showToast(emptyMsg, 'error');
         return;
       }
@@ -773,6 +827,12 @@ const AdminChatbot: React.FC = () => {
       const draftData = buildDraftFromResponse(importRes.data);
       const finalQuestions = draftData.questions ?? normalizedQuestions;
       const aiText = normalizeAssistantText(importRes.data?.message ?? importRes.data);
+      const effectiveTruncated = visionTruncated || draftData.isTruncated;
+      const warningsToDisplay: string[] = [];
+      if (visionWarning) warningsToDisplay.push(visionWarning);
+      if (draftData.warning && draftData.warning !== visionWarning) {
+        warningsToDisplay.push(draftData.warning);
+      }
 
       setMessages(prev => [
         ...prev,
@@ -780,12 +840,14 @@ const AdminChatbot: React.FC = () => {
           role: 'ai',
           text: aiText,
           hasDraft: true,
+          isTruncated: effectiveTruncated,
         },
+        ...warningsToDisplay.map((w): Msg => ({
+          role: 'ai',
+          text: `⚠️ ${w}`,
+          isTruncated: effectiveTruncated,
+        })),
       ]);
-
-      if (draftData.warning) {
-        setMessages(prev => [...prev, { role: 'ai', text: `⚠️ ${draftData.warning}` }]);
-      }
 
       const clampedTime = Math.min(MAX_TIME_LIMIT, Math.max(MIN_TIME_LIMIT, Number(draftData.timeLimit) || suggestedTime));
 
@@ -804,12 +866,14 @@ const AdminChatbot: React.FC = () => {
           createdByAI: draftData.createdByAI ?? true,
           fromFileImport: draftData.fromFileImport,
           importSummary: draftData.importSummary,
+          isTruncated: effectiveTruncated,
+          truncationWarning: effectiveTruncated ? (visionWarning || draftData.warning || null) : null,
         },
         finalQuestions
       );
     } catch (err: unknown) {
       const errMsg = getApiErrorMessage(err, 'Vision AI không thể trích xuất đề thi từ tệp này.');
-      setMessages(prev => [...prev, { role: 'ai', text: `⚠️ ${errMsg}` }]);
+      setMessages(prev => [...prev, { role: 'ai', text: `⚠️ ${errMsg}`, isError: true }]);
       showToast(errMsg, 'error');
     } finally {
       setVisionParsing(false);
@@ -819,7 +883,7 @@ const AdminChatbot: React.FC = () => {
   const handleClearHistory = async () => {
     setClearingHistory(true);
     try {
-      await chatbotApi.clearHistory();
+      await chatbotApi.clearHistory('admin');
     } catch (err) {
       console.error(err);
     } finally {
@@ -829,6 +893,8 @@ const AdminChatbot: React.FC = () => {
       setMessages([INITIAL_AI_GREETING]);
       setDraftExam(null);
       setDbExamId(null);
+      setAssignTarget(null);
+      setPublishAccessMode('Assigned');
       setAttachedFile(null);
       setFileImportCategory('');
       setFileImportLevel('');
@@ -894,6 +960,10 @@ const AdminChatbot: React.FC = () => {
         createdByAI: draftData.createdByAI ?? true,
         fromFileImport: draftData.fromFileImport,
         importSummary: draftData.importSummary,
+        isTruncated: draftData.isTruncated,
+        truncationWarning: draftData.isTruncated
+          ? (draftData.warning || 'Phản hồi AI đã chạm giới hạn độ dài đầu ra; danh sách câu hỏi có thể chưa đầy đủ.')
+          : null,
       },
       totalQuestions
     );
@@ -1025,6 +1095,12 @@ const AdminChatbot: React.FC = () => {
 
       const draftData = buildDraftFromResponse(data);
       const aiText = normalizeAssistantText(data.message ?? data.response ?? data);
+      const effectiveTruncated = Boolean(data.isTruncated || draftData.isTruncated);
+      const effectiveWarning =
+        draftData.warning ||
+        (effectiveTruncated
+          ? 'AI đã chạm giới hạn độ dài khi trích xuất tệp; nội dung hoặc danh sách câu hỏi có thể bị thiếu ở cuối tệp.'
+          : null);
 
       setMessages(prev => [
         ...prev,
@@ -1032,14 +1108,22 @@ const AdminChatbot: React.FC = () => {
           role: 'ai',
           text: aiText,
           hasDraft: draftData.hasDraft,
+          isTruncated: effectiveTruncated,
           inventory: draftData.inventory,
           suggestedActions: draftData.suggestedActions,
           fillSummary: draftData.fillSummary,
         },
       ]);
 
-      if (draftData.warning && !(draftData.fillSummary && draftData.fillSummary.shortfallReasons?.length > 0)) {
-        setMessages(prev => [...prev, { role: 'ai', text: `⚠️ ${draftData.warning}` }]);
+      if (
+        effectiveWarning &&
+        (effectiveTruncated ||
+          !(draftData.fillSummary && draftData.fillSummary.shortfallReasons?.length > 0))
+      ) {
+        setMessages(prev => [
+          ...prev,
+          { role: 'ai', text: `⚠️ ${effectiveWarning}`, isTruncated: effectiveTruncated },
+        ]);
       }
 
       // Chỉ cập nhật draftExam khi operationSucceeded === true && hasDraft === true && !draftUnchanged
@@ -1111,10 +1195,12 @@ const AdminChatbot: React.FC = () => {
         ]);
         showToast('Phát hiện xung đột phiên bản bản thảo (409). Bản thảo hiện tại được giữ nguyên.', 'info');
       } else {
-        showToast(
-          getApiErrorMessage(err, 'Đã xảy ra lỗi khi kết nối AI. Vui lòng thử lại hoặc rút gọn yêu cầu.'),
-          'error'
+        const errMsg = getApiErrorMessage(
+          err,
+          'Đã xảy ra lỗi khi kết nối AI. Vui lòng thử lại hoặc rút gọn yêu cầu.'
         );
+        setMessages(prev => [...prev, { role: 'ai', text: `⚠️ ${errMsg}`, isError: true }]);
+        showToast(errMsg, 'error');
       }
     } finally {
       setSending(false);
@@ -1154,6 +1240,8 @@ const AdminChatbot: React.FC = () => {
     clearProgressTimer();
     setDraftExam(null);
     setDbExamId(null);
+    setAssignTarget(null);
+    setPublishAccessMode('Assigned');
     showToast('Đã sẵn sàng soạn bản thảo đề thi mới.', 'info');
   };
 
@@ -1284,6 +1372,7 @@ const AdminChatbot: React.FC = () => {
       showToast(validationError, 'error');
       return;
     }
+    setPublishAccessMode(draftExam.accessMode === 'Public' ? 'Public' : 'Assigned');
     setShowPublishConfirm(true);
   };
 
@@ -1325,15 +1414,22 @@ const AdminChatbot: React.FC = () => {
         );
       }
 
-      await examsApi.approve(
-        activeExamId,
-        draftExam.draftId
+      await examsApi.approve(activeExamId, {
+        ...(draftExam.draftId
           ? { draftId: draftExam.draftId, expectedRevision: draftExam.revision }
-          : undefined
+          : {}),
+        accessMode: publishAccessMode,
+      });
+      setDraftExam(prev =>
+        prev ? { ...prev, status: 'Published', accessMode: publishAccessMode } : null
       );
-      setDraftExam(prev => (prev ? { ...prev, status: 'Published' } : null));
       setShowPublishConfirm(false);
-      showToast(`Thành công! Đề thi "${stripCreatedByAI(draftExam.title)}" đã được duyệt và xuất bản (Mã: #${activeExamId}).`, 'success');
+      showToast(
+        publishAccessMode === 'Assigned'
+          ? `Đã duyệt đề thi "${stripCreatedByAI(draftExam.title)}" (#${activeExamId}) ở chế độ Chỉ định. Bấm "Giao đề" để tạo đợt giao cho học viên.`
+          : `Thành công! Đề thi "${stripCreatedByAI(draftExam.title)}" đã được duyệt và xuất bản công khai (Mã: #${activeExamId}).`,
+        'success'
+      );
     } catch (err: unknown) {
       console.error(err);
       setShowPublishConfirm(false);
@@ -1345,6 +1441,35 @@ const AdminChatbot: React.FC = () => {
       }
     } finally {
       setSavingAction(null);
+    }
+  };
+
+  const handleOpenAssignModal = () => {
+    if (!draftExam || !dbExamId) return;
+    setAssignTarget({
+      examId: dbExamId,
+      title: stripCreatedByAI(draftExam.title),
+      description: draftExam.description,
+      category: draftExam.category || 'Chung',
+      level: draftExam.level || 'Trung cấp',
+      timeLimit: Number(draftExam.timeLimit) || 30,
+      totalScore: FIXED_TOTAL_SCORE,
+      status: draftExam.status || 'Published',
+      accessMode: draftExam.accessMode || 'Assigned',
+      createdBy: draftExam.createdByAI ? 'AI' : undefined,
+      createdAt: new Date().toISOString(),
+      questionCount: draftExam.questions?.length ?? 0,
+    });
+  };
+
+  const handleAssignmentsChanged = async () => {
+    if (!dbExamId) return;
+    try {
+      const res = await examAssignmentsApi.getByExam(dbExamId);
+      const nextMode = res.data.accessMode === 'Assigned' ? 'Assigned' : 'Public';
+      setDraftExam(prev => (prev ? { ...prev, accessMode: nextMode } : null));
+    } catch {
+      // Ignore silent background refresh error
     }
   };
 
@@ -1586,7 +1711,12 @@ const AdminChatbot: React.FC = () => {
                   {msg.role === 'ai' ? <Bot size={18} /> : <User size={18} />}
                 </div>
                 <div className="flex flex-col gap-2 min-w-0">
-                  <div className="bubble flex flex-col gap-2">
+                  <div
+                    role={msg.isError ? 'alert' : undefined}
+                    className={`bubble flex flex-col gap-2 ${
+                      msg.isError ? '!bg-red-50 !border-red-200 !text-red-900' : ''
+                    }`}
+                  >
                     {msg.attachedFileName && (
                       <div className="flex items-center gap-2 px-3 py-2 bg-black/10 rounded-lg border border-black/5 w-fit max-w-full">
                         <FileText size={16} className="opacity-80 shrink-0" aria-hidden="true" />
@@ -2039,6 +2169,22 @@ const AdminChatbot: React.FC = () => {
                     {draftExam.status === 'Published' ? 'ĐÃ ĐĂNG' : 'NHÁP'}
                   </span>
                 )}
+                {draftExam?.status === 'Published' && draftExam.accessMode && (
+                  <span
+                    className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+                      draftExam.accessMode === 'Assigned'
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                        : 'bg-blue-50 text-blue-700 border-blue-200'
+                    }`}
+                  >
+                    {draftExam.accessMode === 'Assigned' ? (
+                      <Lock size={10} aria-hidden="true" />
+                    ) : (
+                      <Globe size={10} aria-hidden="true" />
+                    )}
+                    <span>{draftExam.accessMode === 'Assigned' ? 'Chỉ định' : 'Công khai'}</span>
+                  </span>
+                )}
                 {draftNavStats.total > 0 && (
                   <span className="text-[11px] font-bold text-slate-500 tabular-nums shrink-0">
                     {draftNavStats.total} câu
@@ -2092,6 +2238,20 @@ const AdminChatbot: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {/* Truncation warning banner when AI hit output length limit */}
+          {draftExam?.isTruncated && (
+            <div
+              role="status"
+              className="mx-3 mt-2.5 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+            >
+              <AlertTriangle size={15} className="shrink-0 mt-0.5 text-amber-700" aria-hidden="true" />
+              <span>
+                {draftExam.truncationWarning ||
+                  'Bản thảo này được trích xuất khi AI chạm giới hạn độ dài đầu ra; hãy kiểm tra kỹ các câu cuối trước khi lưu hoặc xuất bản.'}
+              </span>
+            </div>
+          )}
 
           {/* Sticky Draft Navigation Toolbar (shown when draft has questions) */}
           {draftExam && draftNavStats.total > 0 && (
@@ -2789,7 +2949,21 @@ const AdminChatbot: React.FC = () => {
                 </div>
 
                 {isPublished ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className={`grid grid-cols-1 ${dbExamId ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-2`}>
+                    {dbExamId && (
+                      <button
+                        type="button"
+                        onClick={handleOpenAssignModal}
+                        className={`h-10 px-3 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${
+                          draftExam.accessMode !== 'Public'
+                            ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm'
+                            : 'border border-indigo-200 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white'
+                        }`}
+                      >
+                        <CalendarClock size={14} aria-hidden="true" />
+                        <span>Giao đề</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={handleOpenInExamManager}
@@ -3026,7 +3200,7 @@ const AdminChatbot: React.FC = () => {
         title="Duyệt và xuất bản đề thi?"
         description={
           draftExam ? (
-            <div className="space-y-1.5">
+            <div className="space-y-2.5">
               <p>
                 Đề thi: <strong>{stripCreatedByAI(draftExam.title)}</strong>
               </p>
@@ -3035,13 +3209,46 @@ const AdminChatbot: React.FC = () => {
                 <li>Số câu hỏi: {draftExam.questions?.length ?? 0} câu (quy định {MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT})</li>
                 <li>Thời gian: {draftExam.timeLimit || 30} phút · Tổng điểm: {FIXED_TOTAL_SCORE}</li>
               </ul>
-              <p className="text-xs text-slate-600 pt-1">
-                Sau khi duyệt, đề thi sẽ hiển thị công khai và gửi thông báo tới học viên.
-              </p>
+              <div className="pt-2 border-t border-slate-100">
+                <div className="text-xs font-bold text-slate-700 mb-1.5">Chọn chế độ xuất bản:</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={publishAccessMode === 'Assigned'}
+                    onClick={() => setPublishAccessMode('Assigned')}
+                    className={`px-3 py-2 rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+                      publishAccessMode === 'Assigned'
+                        ? 'bg-primary text-white border-primary'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Lock size={13} aria-hidden="true" />
+                    <span>Chỉ định (Assigned)</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={publishAccessMode === 'Public'}
+                    onClick={() => setPublishAccessMode('Public')}
+                    className={`px-3 py-2 rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
+                      publishAccessMode === 'Public'
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Globe size={13} aria-hidden="true" />
+                    <span>Công khai (Public)</span>
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-600 mt-1.5 leading-relaxed">
+                  {publishAccessMode === 'Assigned'
+                    ? 'Đề thi sẽ không hiển thị công khai và không gửi thông báo toàn hệ thống. Sau khi duyệt, hãy bấm "Giao đề" để tạo đợt giao cho nhóm hoặc học viên cụ thể.'
+                    : 'Sau khi duyệt, đề thi sẽ hiển thị công khai cho tất cả học viên và gửi thông báo toàn hệ thống.'}
+                </p>
+              </div>
             </div>
           ) : null
         }
-        confirmLabel="Duyệt & Xuất bản"
+        confirmLabel={publishAccessMode === 'Assigned' ? 'Duyệt (Chỉ định)' : 'Duyệt & Công khai'}
         cancelLabel="Kiểm tra lại"
         variant="primary"
         loading={savingAction === 'publish'}
@@ -3216,7 +3423,37 @@ const AdminChatbot: React.FC = () => {
         variant="warning"
         loading={clearingHistory}
       />
+
+      <ExamAssignmentsModal
+        exam={assignTarget}
+        onClose={() => setAssignTarget(null)}
+        onChanged={() => {
+          void handleAssignmentsChanged();
+        }}
+        onToast={({ message, variant }) => showToast(message, variant)}
+      />
     </AdminLayout>
+  );
+};
+
+const AdminChatbot: React.FC = () => {
+  const { user, token } = useAuth();
+  const userStorageSuffix = (user?.username || 'admin').toLowerCase();
+  const tokenScope = getSessionScopeFromToken(token);
+  const sessionInstanceKey = `${userStorageSuffix}_${tokenScope ?? 'anon'}`;
+  const messagesStorageKey = tokenScope
+    ? `quiz_chat_messages_${userStorageSuffix}_${tokenScope}`
+    : `quiz_chat_messages_${userStorageSuffix}`;
+  const draftStorageKey = tokenScope
+    ? `quiz_draft_exam_${userStorageSuffix}_${tokenScope}`
+    : `quiz_draft_exam_${userStorageSuffix}`;
+
+  return (
+    <AdminChatbotContent
+      key={sessionInstanceKey}
+      messagesStorageKey={messagesStorageKey}
+      draftStorageKey={draftStorageKey}
+    />
   );
 };
 

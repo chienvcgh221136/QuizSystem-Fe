@@ -7,7 +7,7 @@ import {
   resolveAttemptMetrics,
 } from '../../api/services';
 import UserLayout from '../../layouts/UserLayout';
-import { Badge } from '../../components/ui';
+import { Badge, SearchableCategoryFilter } from '../../components/ui';
 import {
   CheckCircle2,
   Clock,
@@ -746,37 +746,14 @@ const HistoryPage: React.FC = () => {
             </div>
 
             {categories.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-100">
-                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider mr-1">
-                  Chủ đề:
-                </span>
-                <button
-                  type="button"
-                  onClick={() => updateFilterParam('cat', '')}
-                  className={`qc-history-chip px-3 py-1 rounded-full text-xs font-semibold ${
-                    selectedCategory === ''
-                      ? 'bg-primary text-white shadow-sm shadow-primary/25'
-                      : 'bg-surface-muted text-slate-600 hover:bg-primary-light/70 hover:text-primary-dark'
-                  }`}
-                >
-                  Tất cả ({categoryCounts.total})
-                </button>
-                {categories.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() =>
-                      updateFilterParam('cat', selectedCategory === cat ? '' : cat)
-                    }
-                    className={`qc-history-chip px-3 py-1 rounded-full text-xs font-semibold ${
-                      selectedCategory === cat
-                        ? 'bg-primary text-white shadow-sm shadow-primary/25'
-                        : 'bg-surface-muted text-slate-600 hover:bg-primary-light/70 hover:text-primary-dark'
-                    }`}
-                  >
-                    {cat} ({categoryCounts.map.get(cat) ?? 0})
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
+                <SearchableCategoryFilter
+                  categories={categories}
+                  selectedCategory={selectedCategory}
+                  totalCount={categoryCounts.total}
+                  categoryCounts={categoryCounts.map}
+                  onSelect={(cat) => updateFilterParam('cat', cat)}
+                />
 
                 {hasActiveFilter && (
                   <button

@@ -152,6 +152,33 @@
 
 .qc-dash-carousel {
   scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  touch-action: manipulation;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .qc-dash-carousel {
+    scroll-behavior: smooth;
+  }
+}
+
+.qc-dash-carousel-nav {
+  touch-action: manipulation;
+  transition:
+    transform 0.22s var(--qc-spring),
+    background-color 0.18s var(--qc-ease),
+    opacity 0.18s var(--qc-ease),
+    box-shadow 0.2s var(--qc-ease);
+}
+
+@media (hover: hover) {
+  .qc-dash-carousel-nav:hover:not(:disabled) {
+    transform: scale(1.06);
+  }
+}
+
+.qc-dash-carousel-nav:active:not(:disabled) {
+  transform: scale(0.94);
 }
 
 .qc-dash-carousel::-webkit-scrollbar {
@@ -239,7 +266,8 @@
   .qc-dash-cta-arrow,
   .qc-dash-wrong-pill,
   .qc-dash-chip,
-  .qc-dash-card-btn {
+  .qc-dash-card-btn,
+  .qc-dash-carousel-nav {
     transition-duration: 0.001ms !important;
   }
 

@@ -1,8 +1,16 @@
 import React, { useCallback, useId, useState, useRef, useEffect } from 'react';
 import axios from 'axios';
 import { MarkdownRenderer } from '../../components/ui';
-import { chatbotApi, TutorStreamError, type TutorRequestPayload } from '../../api/services';
+import {
+  chatbotApi,
+  TutorStreamError,
+  type TutorHistoryItem,
+  type TutorRequestPayload,
+  type TutorStreamEventData,
+  type TutorStreamResult,
+} from '../../api/services';
 import { useAuth } from '../../context/auth-context';
+import { getSessionScopeFromToken } from '../../utils/authSession';
 import {
   Bot,
   User as UserIcon,
@@ -15,6 +23,9 @@ import {
   Square,
   Copy,
   Check,
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import './UserChatbot.css';
@@ -22,6 +33,19 @@ import './UserChatbot.css';
 interface ChatItem {
   role: 'user' | 'ai';
   text: string;
+  sentAt?: string;
+  messageId?: number;
+  status?: 'complete' | 'incomplete';
+  reason?: string | null;
+  revision?: number;
+  canContinue?: boolean;
+  continueCount?: number;
+  maxContinueCount?: number;
+  streamToken?: string;
+  errorBanner?: string;
+  errorCode?: string;
+  retryAfterSeconds?: number;
+  imageRestored?: boolean;
 }
 
 interface ChatState {
@@ -45,31 +69,6 @@ const FLYING_PLANE_SVG =
 const INITIAL_TUTOR_GREETING: ChatItem = {
   role: 'ai',
   text: 'Xin chào! Mình là Gia sư AI. Bạn có thể hỏi bài, xem phân tích điểm yếu, luyện lại câu từng sai hoặc nhờ gợi ý đề thi phù hợp nhé.',
-};
-
-const getSessionScopeFromToken = (jwt: string | null): string | null => {
-  if (!jwt) return null;
-  try {
-    const parts = jwt.split('.');
-    if (parts.length === 3) {
-      const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-      const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
-      const payload = JSON.parse(atob(padded)) as { jti?: unknown; iat?: unknown };
-      if (typeof payload.jti === 'string' && payload.jti.trim()) {
-        return payload.jti.trim();
-      }
-      if (typeof payload.iat === 'number' || typeof payload.iat === 'string') {
-        return `iat_${String(payload.iat)}`;
-      }
-    }
-  } catch {
-    // Bỏ qua nếu token không phải JWT chuẩn
-  }
-  let hash = 0;
-  for (let i = 0; i < jwt.length; i++) {
-    hash = (hash * 31 + jwt.charCodeAt(i)) | 0;
-  }
-  return `tok_${Math.abs(hash)}`;
 };
 
 const readStoredMessages = (storageKey: string | null): ChatItem[] => {
@@ -98,13 +97,84 @@ const readStoredMessages = (storageKey: string | null): ChatItem[] => {
   return [INITIAL_TUTOR_GREETING];
 };
 
+const formatTutorErrorBanner = (
+  code?: string,
+  message?: string,
+  retryAfterSeconds?: number
+): string => {
+  const base =
+    message && message.trim()
+      ? message.trim()
+      : code === 'RATE_LIMITED'
+        ? 'Hệ thống AI đang chạm giới hạn tần suất.'
+        : code === 'CONTEXT_TOO_LONG'
+          ? "Cuộc trò chuyện hiện tại quá dài. Hãy bấm 'Làm mới' để bắt đầu cuộc trò chuyện mới."
+          : code === 'UPSTREAM_TIMEOUT'
+            ? 'Gia sư AI phản hồi quá thời gian cho phép. Vui lòng thử lại sau.'
+            : 'Dịch vụ Gia sư AI tạm thời gián đoạn. Vui lòng thử lại sau.';
+
+  if (
+    typeof retryAfterSeconds === 'number' &&
+    retryAfterSeconds > 0 &&
+    !base.includes(String(retryAfterSeconds))
+  ) {
+    return `${base} (Vui lòng thử lại sau khoảng ${retryAfterSeconds} giây).`;
+  }
+  return base;
+};
+
+const getIncompleteReasonLabel = (reason?: string | null): string => {
+  switch (reason) {
+    case 'length':
+      return 'Câu trả lời đã chạm giới hạn độ dài nên chưa kết thúc trọn vẹn.';
+    case 'timeout':
+      return 'Phản hồi bị ngắt do quá thời gian chờ của máy chủ.';
+    case 'client_aborted':
+      return 'Bạn đã dừng câu trả lời giữa chừng.';
+    case 'stream_interrupted':
+    case 'internal_canceled':
+    case 'error':
+      return 'Phản hồi bị gián đoạn trước khi hoàn tất.';
+    default:
+      return 'Câu trả lời này chưa hoàn tất.';
+  }
+};
+
+const mapHistoryItemToChatItem = (item: TutorHistoryItem): ChatItem => ({
+  role: item.role,
+  text: item.text,
+  sentAt: item.sentAt,
+  messageId: typeof item.messageId === 'number' ? item.messageId : undefined,
+  status:
+    item.status === 'incomplete'
+      ? 'incomplete'
+      : item.status === 'complete'
+        ? 'complete'
+        : undefined,
+  reason: item.reason ?? null,
+  revision: typeof item.revision === 'number' ? item.revision : undefined,
+  canContinue: typeof item.canContinue === 'boolean' ? item.canContinue : undefined,
+  continueCount: typeof item.continueCount === 'number' ? item.continueCount : undefined,
+  maxContinueCount: typeof item.maxContinueCount === 'number' ? item.maxContinueCount : undefined,
+});
+
 const getTutorErrorMessage = (err: unknown): string => {
   if (err instanceof TutorStreamError) {
-    if (err.status === 429) {
-      return err.message || 'Bạn đang gửi câu hỏi quá nhanh. Vui lòng đợi ít phút rồi thử lại.';
+    if (err.status === 429 || err.code === 'RATE_LIMITED') {
+      return formatTutorErrorBanner(
+        err.code,
+        err.message || 'Bạn đang gửi câu hỏi quá nhanh. Vui lòng đợi ít phút rồi thử lại.',
+        err.retryAfterSeconds
+      );
     }
-    if (err.status === 400 || err.status === 413) {
-      return err.message || 'Tin nhắn không hợp lệ hoặc cuộc trò chuyện quá dài. Hãy thử làm mới hội thoại.';
+    if (err.status === 400 || err.status === 413 || err.code === 'CONTEXT_TOO_LONG') {
+      return (
+        err.message ||
+        'Tin nhắn không hợp lệ hoặc cuộc trò chuyện quá dài. Hãy thử làm mới hội thoại.'
+      );
+    }
+    if (err.status === 504 || err.code === 'UPSTREAM_TIMEOUT') {
+      return err.message || 'Gia sư AI phản hồi quá thời gian cho phép. Vui lòng thử lại sau.';
     }
     if (err.status && err.status >= 500) {
       return err.message || 'Dịch vụ Gia sư AI tạm thời gián đoạn. Vui lòng thử lại sau.';
@@ -116,12 +186,21 @@ const getTutorErrorMessage = (err: unknown): string => {
       return 'Không thể kết nối tới máy chủ. Vui lòng kiểm tra mạng và thử lại.';
     }
     const status = err.response.status;
-    const serverMsg = (err.response.data as { message?: string } | undefined)?.message;
+    const data = err.response.data as { message?: string; retryAfterSeconds?: number } | undefined;
+    const serverMsg = data?.message;
     if (typeof serverMsg === 'string' && serverMsg.trim()) {
-      return serverMsg.trim();
+      return formatTutorErrorBanner(
+        status === 429 ? 'RATE_LIMITED' : undefined,
+        serverMsg.trim(),
+        data?.retryAfterSeconds
+      );
     }
     if (status === 429) {
-      return 'Bạn đang gửi câu hỏi quá nhanh. Vui lòng đợi ít phút rồi thử lại.';
+      return formatTutorErrorBanner(
+        'RATE_LIMITED',
+        'Bạn đang gửi câu hỏi quá nhanh. Vui lòng đợi ít phút rồi thử lại.',
+        data?.retryAfterSeconds
+      );
     }
     if (status === 400 || status === 413) {
       return 'Tin nhắn không hợp lệ hoặc cuộc trò chuyện quá dài. Hãy thử làm mới hội thoại.';
@@ -165,6 +244,8 @@ const UserChatbot: React.FC = () => {
   }));
   const messages = chatState.ownerKey === storageKey ? chatState.items : readStoredMessages(storageKey);
   const [streamingText, setStreamingText] = useState('');
+  const [continuingMessageId, setContinuingMessageId] = useState<number | null>(null);
+  const [continuingStreamText, setContinuingStreamText] = useState('');
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -176,7 +257,8 @@ const UserChatbot: React.FC = () => {
   const [composerShake, setComposerShake] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const lastCompositionEndAtRef = useRef<number | null>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const sendBtnRef = useRef<HTMLButtonElement>(null);
@@ -185,6 +267,9 @@ const UserChatbot: React.FC = () => {
   const maskPathRef = useRef<SVGPathElement>(null);
   const wasOpenRef = useRef(false);
   const busyRef = useRef(false);
+  const userAbortedRef = useRef(false);
+  const activeRunIdRef = useRef(0);
+  const syncTimersRef = useRef<number[]>([]);
   const streamAbortRef = useRef<AbortController | null>(null);
   const flyTimerRef = useRef<number | null>(null);
   const flightTimersRef = useRef<number[]>([]);
@@ -208,6 +293,128 @@ const UserChatbot: React.FC = () => {
         'Gợi ý đề thi phù hợp',
       ];
 
+  const clearSyncTimers = useCallback(() => {
+    syncTimersRef.current.forEach((id) => window.clearTimeout(id));
+    syncTimersRef.current = [];
+  }, []);
+
+  const syncTutorHistoryFromServer = useCallback(async () => {
+    if (!storageKey) return;
+    try {
+      const res = await chatbotApi.getTutorHistory();
+      const dbItems = res.data?.messages;
+      if (!Array.isArray(dbItems) || dbItems.length === 0) return;
+
+      const normalized = dbItems
+        .filter(
+          (item): item is TutorHistoryItem =>
+            Boolean(item) &&
+            (item.role === 'user' || item.role === 'ai') &&
+            typeof item.text === 'string' &&
+            item.text.trim().length > 0
+        )
+        .map(mapHistoryItemToChatItem);
+      if (normalized.length === 0) return;
+
+      setChatState((prev) => {
+        const currentItems =
+          prev.ownerKey === storageKey ? prev.items : readStoredMessages(storageKey);
+        if (currentItems.length <= 1) {
+          return {
+            ownerKey: storageKey,
+            items: [INITIAL_TUTOR_GREETING, ...normalized],
+          };
+        }
+
+        const dbByMessageId = new Map<number, ChatItem>();
+        let lastDbAi: ChatItem | null = null;
+        for (const dbItem of normalized) {
+          if (dbItem.role === 'ai' && typeof dbItem.messageId === 'number') {
+            dbByMessageId.set(dbItem.messageId, dbItem);
+            lastDbAi = dbItem;
+          }
+        }
+
+        const existingIds = new Set<number>();
+        const reconciled = currentItems.map((item) => {
+          if (item.role === 'ai' && typeof item.messageId === 'number') {
+            existingIds.add(item.messageId);
+            const serverItem = dbByMessageId.get(item.messageId);
+            if (serverItem) {
+              const clearError = serverItem.status === 'complete';
+              return {
+                ...item,
+                text: serverItem.text || item.text,
+                status: serverItem.status ?? item.status,
+                reason: serverItem.reason ?? (clearError ? null : item.reason),
+                revision: serverItem.revision ?? item.revision,
+                canContinue: serverItem.canContinue ?? item.canContinue,
+                continueCount: serverItem.continueCount ?? item.continueCount,
+                maxContinueCount: serverItem.maxContinueCount ?? item.maxContinueCount,
+                ...(clearError
+                  ? { errorBanner: undefined, errorCode: undefined, retryAfterSeconds: undefined }
+                  : {}),
+              };
+            }
+          }
+          return item;
+        });
+
+        if (lastDbAi && typeof lastDbAi.messageId === 'number' && !existingIds.has(lastDbAi.messageId)) {
+          for (let idx = reconciled.length - 1; idx >= 0; idx -= 1) {
+            const candidate = reconciled[idx];
+            if (
+              candidate.role === 'ai' &&
+              candidate.status === 'incomplete' &&
+              candidate.messageId === undefined &&
+              candidate.text.trim().length > 0
+            ) {
+              const localHead = candidate.text.trim().slice(0, 40);
+              const dbHead = lastDbAi.text.trim().slice(0, 40);
+              if (
+                localHead &&
+                dbHead &&
+                (lastDbAi.text.trim().startsWith(localHead) ||
+                  candidate.text.trim().startsWith(dbHead))
+              ) {
+                reconciled[idx] = {
+                  ...candidate,
+                  text: lastDbAi.text || candidate.text,
+                  messageId: lastDbAi.messageId,
+                  status: lastDbAi.status ?? candidate.status,
+                  reason: lastDbAi.reason ?? candidate.reason,
+                  revision: lastDbAi.revision,
+                  canContinue: lastDbAi.canContinue,
+                  continueCount: lastDbAi.continueCount,
+                  maxContinueCount: lastDbAi.maxContinueCount,
+                };
+              }
+              break;
+            }
+          }
+        }
+
+        return {
+          ownerKey: storageKey,
+          items: reconciled,
+        };
+      });
+    } catch {
+      // Giữ dữ liệu sessionStorage nếu chưa đồng bộ được lịch sử từ DB
+    }
+  }, [storageKey]);
+
+  const scheduleMetadataSync = useCallback(() => {
+    clearSyncTimers();
+    const t1 = window.setTimeout(() => {
+      void syncTutorHistoryFromServer();
+    }, 450);
+    const t2 = window.setTimeout(() => {
+      void syncTutorHistoryFromServer();
+    }, 1300);
+    syncTimersRef.current = [t1, t2];
+  }, [clearSyncTimers, syncTutorHistoryFromServer]);
+
   // Dọn key cũ của các lần đăng nhập trước và đồng bộ lịch sử chat trong phiên đăng nhập hiện tại
   useEffect(() => {
     try {
@@ -225,44 +432,8 @@ const UserChatbot: React.FC = () => {
     }
 
     if (!storageKey) return;
-    let active = true;
-    chatbotApi
-      .getTutorHistory()
-      .then((res) => {
-        if (!active) return;
-        const dbItems = res.data?.messages;
-        if (!Array.isArray(dbItems) || dbItems.length === 0) return;
-
-        const normalized: ChatItem[] = dbItems.filter(
-          (item): item is ChatItem =>
-            Boolean(item) &&
-            (item.role === 'user' || item.role === 'ai') &&
-            typeof item.text === 'string' &&
-            item.text.trim().length > 0
-        );
-        if (normalized.length === 0) return;
-
-        setChatState((prev) => {
-          const currentItems =
-            prev.ownerKey === storageKey ? prev.items : readStoredMessages(storageKey);
-          // Nếu đang có phiên local nhiều tin hơn hoặc tương đương, giữ nguyên; nếu mới mở/thiếu lịch sử thì đồng bộ từ DB
-          if (currentItems.length > 1) {
-            return prev;
-          }
-          return {
-            ownerKey: storageKey,
-            items: [INITIAL_TUTOR_GREETING, ...normalized],
-          };
-        });
-      })
-      .catch(() => {
-        // Giữ dữ liệu sessionStorage nếu chưa đồng bộ được lịch sử từ DB
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [storageKey]);
+    void syncTutorHistoryFromServer();
+  }, [storageKey, syncTutorHistoryFromServer]);
 
   useEffect(() => {
     if (chatState.ownerKey && chatState.ownerKey === storageKey) {
@@ -346,6 +517,7 @@ const UserChatbot: React.FC = () => {
   useEffect(() => {
     return () => {
       streamAbortRef.current?.abort();
+      clearSyncTimers();
       if (flyTimerRef.current !== null) {
         window.clearTimeout(flyTimerRef.current);
       }
@@ -354,7 +526,7 @@ const UserChatbot: React.FC = () => {
       }
       clearFlightAnimations();
     };
-  }, [clearFlightAnimations]);
+  }, [clearFlightAnimations, clearSyncTimers]);
 
   const launchPaperPlane = useCallback(() => {
     clearFlightAnimations();
@@ -503,6 +675,27 @@ const UserChatbot: React.FC = () => {
     [storageKey]
   );
 
+  const updateMessageAt = useCallback(
+    (targetIndex: number, targetMessageId: number | undefined, updater: (item: ChatItem) => ChatItem) => {
+      setChatState((prev) => {
+        const baseItems = prev.ownerKey === storageKey ? prev.items : readStoredMessages(storageKey);
+        const matchIdx =
+          typeof targetMessageId === 'number'
+            ? baseItems.findIndex((m) => m.role === 'ai' && m.messageId === targetMessageId)
+            : targetIndex;
+        const resolvedIdx = matchIdx >= 0 && matchIdx < baseItems.length ? matchIdx : targetIndex;
+        if (resolvedIdx < 0 || resolvedIdx >= baseItems.length) return prev;
+        const nextItems = baseItems.slice();
+        nextItems[resolvedIdx] = updater(nextItems[resolvedIdx]);
+        return {
+          ownerKey: storageKey,
+          items: nextItems,
+        };
+      });
+    },
+    [storageKey]
+  );
+
   const sendTutorMessage = useCallback(
     async (
       rawText: string,
@@ -514,14 +707,21 @@ const UserChatbot: React.FC = () => {
       if (userMsg.length > MAX_TUTOR_MESSAGE_CHARS) {
         appendMessage({
           role: 'ai',
-          text: `Tin nhắn tối đa ${MAX_TUTOR_MESSAGE_CHARS} ký tự. Bạn vui lòng rút gọn câu hỏi nhé.`,
+          text: '',
+          errorBanner: `Tin nhắn tối đa ${MAX_TUTOR_MESSAGE_CHARS} ký tự. Bạn vui lòng rút gọn câu hỏi nhé.`,
+          errorCode: 'MESSAGE_TOO_LONG',
         });
         return;
       }
 
+      const runId = ++activeRunIdRef.current;
+      clearSyncTimers();
+      userAbortedRef.current = false;
       busyRef.current = true;
       setInput('');
       setStreamingText('');
+      setContinuingMessageId(null);
+      setContinuingStreamText('');
       appendMessage({ role: 'user', text: userMsg });
       setSending(true);
       launchPaperPlane();
@@ -538,41 +738,368 @@ const UserChatbot: React.FC = () => {
 
       let accumulated = '';
       try {
-        const streamedFinal = await chatbotApi.streamTutor(
+        const result: TutorStreamResult = await chatbotApi.streamTutor(
           payload,
           (chunk) => {
+            if (activeRunIdRef.current !== runId) return;
             accumulated += chunk;
             setStreamingText(accumulated);
           },
           abortController.signal
         );
 
-        const finalReply = (streamedFinal || accumulated).trim();
+        if (activeRunIdRef.current !== runId) return;
+
+        const finalReply = (result.text || accumulated).trim();
+        if (result.outcome === 'complete') {
+          appendMessage({
+            role: 'ai',
+            text: finalReply || 'Mình chưa có câu trả lời phù hợp lúc này.',
+            messageId: result.messageId,
+            status: 'complete',
+            reason: null,
+            revision: result.revision,
+            canContinue: false,
+            streamToken: result.streamToken,
+          });
+          return;
+        }
+
+        if (result.outcome === 'incomplete') {
+          appendMessage({
+            role: 'ai',
+            text: finalReply,
+            messageId: result.messageId,
+            status: 'incomplete',
+            reason: result.reason ?? 'stream_interrupted',
+            revision: result.revision,
+            canContinue: Boolean(result.canContinue),
+            continueCount: result.continueCount ?? 0,
+            maxContinueCount: result.maxContinueCount ?? 3,
+            streamToken: result.streamToken,
+          });
+          return;
+        }
+
+        // outcome === 'error' (KHÔNG nuốt lỗi kể cả khi đã có một phần nội dung)
+        const bannerMsg = formatTutorErrorBanner(
+          result.errorCode,
+          result.errorMessage,
+          result.retryAfterSeconds
+        );
         appendMessage({
           role: 'ai',
-          text: finalReply || 'Mình chưa có câu trả lời phù hợp lúc này.',
+          text: finalReply,
+          messageId: result.messageId,
+          status: finalReply ? 'incomplete' : undefined,
+          reason: result.errorCode === 'UPSTREAM_TIMEOUT' ? 'timeout' : 'error',
+          revision: result.revision,
+          canContinue: Boolean(result.canContinue),
+          errorBanner: bannerMsg,
+          errorCode: result.errorCode,
+          retryAfterSeconds: result.retryAfterSeconds,
+          streamToken: result.streamToken,
         });
+
+        if (finalReply && result.messageId === undefined) {
+          scheduleMetadataSync();
+        }
       } catch (err) {
-        if (abortController.signal.aborted) {
-          if (accumulated.trim()) {
-            appendMessage({ role: 'ai', text: accumulated.trim() });
+        if (activeRunIdRef.current !== runId) return;
+
+        const partial = accumulated.trim();
+        if (userAbortedRef.current) {
+          if (partial) {
+            appendMessage({
+              role: 'ai',
+              text: partial,
+              status: 'incomplete',
+              reason: 'client_aborted',
+              errorBanner: 'Bạn đã dừng câu trả lời giữa chừng.',
+            });
+            scheduleMetadataSync();
+          } else {
+            appendMessage({
+              role: 'ai',
+              text: '',
+              errorBanner: 'Bạn đã dừng yêu cầu trước khi Gia sư AI bắt đầu trả lời.',
+              errorCode: 'CLIENT_ABORTED',
+            });
           }
           return;
         }
-        // Nếu có chunk trước khi lỗi kết nối streaming hoặc bị lỗi server, thông báo rõ
-        if (accumulated.trim()) {
-          appendMessage({ role: 'ai', text: accumulated.trim() });
-        } else {
-          appendMessage({ role: 'ai', text: getTutorErrorMessage(err) });
+
+        const errMsg = getTutorErrorMessage(err);
+        const streamErr = err instanceof TutorStreamError ? err : null;
+        appendMessage({
+          role: 'ai',
+          text: partial,
+          status: partial ? 'incomplete' : undefined,
+          reason: streamErr?.timedOut ? 'timeout' : 'error',
+          messageId: streamErr?.messageId,
+          revision: streamErr?.revision,
+          canContinue: streamErr?.canContinue,
+          errorBanner: errMsg,
+          errorCode: streamErr?.code,
+          retryAfterSeconds: streamErr?.retryAfterSeconds,
+        });
+
+        if (partial && streamErr?.messageId === undefined) {
+          scheduleMetadataSync();
         }
       } finally {
-        streamAbortRef.current = null;
-        busyRef.current = false;
-        setStreamingText('');
-        setSending(false);
+        if (activeRunIdRef.current === runId) {
+          streamAbortRef.current = null;
+          userAbortedRef.current = false;
+          busyRef.current = false;
+          setStreamingText('');
+          setSending(false);
+        }
       }
     },
-    [activeResultId, appendMessage, launchPaperPlane]
+    [activeResultId, appendMessage, clearSyncTimers, launchPaperPlane, scheduleMetadataSync]
+  );
+
+  const continueTutorMessage = useCallback(
+    async (targetIndex: number, targetItem: ChatItem) => {
+      if (
+        busyRef.current ||
+        sending ||
+        clearing ||
+        targetItem.role !== 'ai' ||
+        targetItem.status !== 'incomplete' ||
+        !targetItem.canContinue ||
+        typeof targetItem.messageId !== 'number'
+      ) {
+        return;
+      }
+
+      const targetMessageId = targetItem.messageId;
+      const baseText = targetItem.text || '';
+      const runId = ++activeRunIdRef.current;
+
+      clearSyncTimers();
+      userAbortedRef.current = false;
+      busyRef.current = true;
+      setSending(true);
+      setStreamingText('');
+      setContinuingMessageId(targetMessageId);
+      setContinuingStreamText(baseText);
+
+      // Xóa errorBanner cũ trên tin nhắn khi người dùng bắt đầu tiếp tục lại
+      updateMessageAt(targetIndex, targetMessageId, (item) => ({
+        ...item,
+        errorBanner: undefined,
+        errorCode: undefined,
+        retryAfterSeconds: undefined,
+      }));
+
+      const abortController = new AbortController();
+      streamAbortRef.current = abortController;
+
+      let addedDelta = '';
+      let expectedStreamToken: string | undefined;
+
+      try {
+        const result = await chatbotApi.continueTutorStream(
+          {
+            messageId: targetMessageId,
+            expectedRevision: targetItem.revision,
+          },
+          (chunk: string, evt: TutorStreamEventData) => {
+            if (activeRunIdRef.current !== runId) return;
+            if (evt.streamToken) {
+              if (!expectedStreamToken) {
+                expectedStreamToken = evt.streamToken;
+              } else if (evt.streamToken !== expectedStreamToken) {
+                return;
+              }
+            }
+            addedDelta += chunk;
+            setContinuingStreamText(baseText + addedDelta);
+          },
+          abortController.signal
+        );
+
+        if (activeRunIdRef.current !== runId) return;
+        if (
+          expectedStreamToken &&
+          result.streamToken &&
+          result.streamToken !== expectedStreamToken
+        ) {
+          return;
+        }
+
+        const mergedText = (result.text || (addedDelta ? baseText + addedDelta : baseText)).trim();
+
+        if (result.outcome === 'complete') {
+          updateMessageAt(targetIndex, targetMessageId, (item) => ({
+            ...item,
+            text: mergedText || item.text,
+            status: 'complete',
+            reason: null,
+            revision: result.revision ?? item.revision,
+            canContinue: false,
+            continueCount: (item.continueCount ?? 0) + 1,
+            streamToken: result.streamToken ?? item.streamToken,
+            imageRestored: result.imageRestored ?? item.imageRestored,
+            errorBanner: undefined,
+            errorCode: undefined,
+            retryAfterSeconds: undefined,
+          }));
+          return;
+        }
+
+        if (result.outcome === 'incomplete') {
+          updateMessageAt(targetIndex, targetMessageId, (item) => ({
+            ...item,
+            text: mergedText || item.text,
+            status: 'incomplete',
+            reason: result.reason ?? item.reason,
+            revision: result.revision ?? item.revision,
+            canContinue: Boolean(result.canContinue),
+            continueCount: result.continueCount ?? item.continueCount,
+            maxContinueCount: result.maxContinueCount ?? item.maxContinueCount,
+            streamToken: result.streamToken ?? item.streamToken,
+            imageRestored: result.imageRestored ?? item.imageRestored,
+            errorBanner: undefined,
+            errorCode: undefined,
+            retryAfterSeconds: undefined,
+          }));
+          return;
+        }
+
+        // outcome === 'error'
+        if (result.errorCode === 'STREAM_SUPERSEDED') {
+          updateMessageAt(targetIndex, targetMessageId, (item) => ({
+            ...item,
+            errorBanner:
+              result.errorMessage ||
+              'Phiên tiếp tục này đã hết hiệu lực do có yêu cầu mới hơn. Đang đồng bộ lại...',
+            errorCode: result.errorCode,
+          }));
+          void syncTutorHistoryFromServer();
+          return;
+        }
+
+        const bannerMsg = formatTutorErrorBanner(
+          result.errorCode,
+          result.errorMessage,
+          result.retryAfterSeconds
+        );
+        updateMessageAt(targetIndex, targetMessageId, (item) => ({
+          ...item,
+          text: mergedText || item.text,
+          status: 'incomplete',
+          reason: result.errorCode === 'UPSTREAM_TIMEOUT' ? 'timeout' : item.reason,
+          revision: result.revision ?? item.revision,
+          canContinue: result.canContinue ?? false,
+          streamToken: result.streamToken ?? item.streamToken,
+          imageRestored: result.imageRestored ?? item.imageRestored,
+          errorBanner: bannerMsg,
+          errorCode: result.errorCode,
+          retryAfterSeconds: result.retryAfterSeconds,
+        }));
+      } catch (err) {
+        if (activeRunIdRef.current !== runId) return;
+
+        const partialMerged = addedDelta ? baseText + addedDelta : baseText;
+        if (userAbortedRef.current) {
+          updateMessageAt(targetIndex, targetMessageId, (item) => ({
+            ...item,
+            text: partialMerged || item.text,
+            status: 'incomplete',
+            reason: 'client_aborted',
+            errorBanner: 'Bạn đã dừng phần trả lời tiếp theo.',
+          }));
+          scheduleMetadataSync();
+          return;
+        }
+
+        if (err instanceof TutorStreamError && err.status === 409) {
+          if (err.code === 'ALREADY_COMPLETED') {
+            updateMessageAt(targetIndex, targetMessageId, (item) => ({
+              ...item,
+              status: 'complete',
+              reason: null,
+              canContinue: false,
+              revision: err.latestRevision ?? item.revision,
+              errorBanner: undefined,
+              errorCode: undefined,
+            }));
+            void syncTutorHistoryFromServer();
+            return;
+          }
+
+          if (err.code === 'REVISION_CONFLICT') {
+            updateMessageAt(targetIndex, targetMessageId, (item) => ({
+              ...item,
+              revision: err.latestRevision ?? item.revision,
+              status:
+                err.latestStatus === 'complete' || err.latestStatus === 'incomplete'
+                  ? err.latestStatus
+                  : item.status,
+              errorBanner: err.message,
+              errorCode: err.code,
+            }));
+            void syncTutorHistoryFromServer();
+            return;
+          }
+
+          if (
+            err.code === 'MAX_CONTINUATIONS_REACHED' ||
+            err.code === 'CONTINUE_FAILURE_LIMIT_REACHED'
+          ) {
+            updateMessageAt(targetIndex, targetMessageId, (item) => ({
+              ...item,
+              canContinue: false,
+              revision: err.latestRevision ?? item.revision,
+              errorBanner: err.message,
+              errorCode: err.code,
+            }));
+            return;
+          }
+
+          updateMessageAt(targetIndex, targetMessageId, (item) => ({
+            ...item,
+            revision: err.latestRevision ?? item.revision,
+            errorBanner: err.message,
+            errorCode: err.code,
+          }));
+          return;
+        }
+
+        const streamErr = err instanceof TutorStreamError ? err : null;
+        updateMessageAt(targetIndex, targetMessageId, (item) => ({
+          ...item,
+          text: partialMerged || item.text,
+          status: 'incomplete',
+          revision: streamErr?.revision ?? item.revision,
+          canContinue: streamErr?.canContinue ?? item.canContinue,
+          errorBanner: getTutorErrorMessage(err),
+          errorCode: streamErr?.code,
+          retryAfterSeconds: streamErr?.retryAfterSeconds,
+        }));
+        scheduleMetadataSync();
+      } finally {
+        if (activeRunIdRef.current === runId) {
+          streamAbortRef.current = null;
+          userAbortedRef.current = false;
+          busyRef.current = false;
+          setContinuingMessageId(null);
+          setContinuingStreamText('');
+          setSending(false);
+        }
+      }
+    },
+    [
+      clearing,
+      clearSyncTimers,
+      scheduleMetadataSync,
+      sending,
+      syncTutorHistoryFromServer,
+      updateMessageAt,
+    ]
   );
 
   // Lắng nghe sự kiện mở Gia sư AI từ các trang khác (ví dụ ExamResult)
@@ -620,6 +1147,7 @@ const UserChatbot: React.FC = () => {
   };
 
   const handleStopStream = () => {
+    userAbortedRef.current = true;
     streamAbortRef.current?.abort();
   };
 
@@ -638,6 +1166,8 @@ const UserChatbot: React.FC = () => {
   const handleClearHistory = async () => {
     if (busyRef.current || sending || clearing) return;
     busyRef.current = true;
+    activeRunIdRef.current += 1;
+    clearSyncTimers();
     setClearing(true);
     try {
       await chatbotApi.clearHistory('tutor');
@@ -651,9 +1181,15 @@ const UserChatbot: React.FC = () => {
       clearFlightAnimations();
       setSendStatus(null);
       setFlightPhase('idle');
+      setContinuingMessageId(null);
+      setContinuingStreamText('');
       setChatState({ ownerKey: storageKey, items: [INITIAL_TUTOR_GREETING] });
     } catch (err) {
-      appendMessage({ role: 'ai', text: getTutorErrorMessage(err) });
+      appendMessage({
+        role: 'ai',
+        text: '',
+        errorBanner: getTutorErrorMessage(err),
+      });
     } finally {
       busyRef.current = false;
       setClearing(false);
@@ -897,7 +1433,7 @@ const UserChatbot: React.FC = () => {
               <div className="min-w-0">
                 <h3 className="font-bold text-sm text-slate-900 truncate">Gia sư AI</h3>
                 <p className="text-[11.5px] text-slate-500 font-medium truncate">
-                  {activeResultId ? `Đang xem kết quả #${activeResultId}` : 'Sẵn sàng hỗ trợ học tập'}
+                  Hỗ trợ học tập
                 </p>
               </div>
             </div>
@@ -974,10 +1510,82 @@ const UserChatbot: React.FC = () => {
                   >
                     {msg.role === 'user' ? (
                       <span className="whitespace-pre-wrap break-words">{msg.text}</span>
-                    ) : (
+                    ) : (() => {
+                      const isContinuingThis =
+                        sending &&
+                        continuingMessageId !== null &&
+                        msg.messageId === continuingMessageId;
+                      const displayText = isContinuingThis ? continuingStreamText : msg.text;
+                      const hasDisplayText = displayText.trim().length > 0;
+                      return (
                       <>
-                        {renderAiMessageText(msg.text)}
-                        {i > 0 && (
+                        {hasDisplayText && renderAiMessageText(displayText, isContinuingThis)}
+                        {isContinuingThis && (
+                          <span
+                            aria-hidden="true"
+                            className="inline-block w-1.5 h-3.5 bg-primary/70 ml-1 align-middle animate-pulse rounded-sm"
+                          />
+                        )}
+                        {!isContinuingThis && msg.status === 'incomplete' && (
+                          <div
+                            role="status"
+                            className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50/90 px-2.5 py-2 text-[12px] text-amber-950 space-y-1.5"
+                          >
+                            <div className="flex items-start gap-1.5 font-medium">
+                              <AlertTriangle
+                                size={14}
+                                className="shrink-0 mt-0.5 text-amber-700"
+                                aria-hidden="true"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <span>{getIncompleteReasonLabel(msg.reason)}</span>
+                                {typeof msg.continueCount === 'number' &&
+                                  msg.continueCount > 0 &&
+                                  typeof msg.maxContinueCount === 'number' && (
+                                    <span className="ml-1 text-[11px] text-amber-800">
+                                      (Đã tiếp tục {msg.continueCount}/{msg.maxContinueCount} lần)
+                                    </span>
+                                  )}
+                              </div>
+                            </div>
+                            {msg.imageRestored === false && (
+                              <p className="text-[11px] text-amber-800 pl-5">
+                                Không khôi phục được hình ảnh gốc; AI tiếp tục trả lời dựa trên ngữ cảnh chữ.
+                              </p>
+                            )}
+                            {msg.canContinue && typeof msg.messageId === 'number' ? (
+                              <div className="pl-5 pt-0.5">
+                                <button
+                                  type="button"
+                                  disabled={sending || clearing}
+                                  onClick={() => void continueTutorMessage(i, msg)}
+                                  className="inline-flex items-center gap-1.5 min-h-[30px] px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11.5px] font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600/50"
+                                >
+                                  <span>Tiếp tục trả lời</span>
+                                  <ArrowRight size={13} aria-hidden="true" />
+                                </button>
+                              </div>
+                            ) : typeof msg.messageId === 'number' && !msg.canContinue ? (
+                              <p className="text-[11px] text-amber-800 pl-5">
+                                Đã đạt giới hạn tiếp tục cho câu trả lời này. Bạn có thể đặt câu hỏi mới để đi sâu hơn.
+                              </p>
+                            ) : null}
+                          </div>
+                        )}
+                        {!isContinuingThis && msg.errorBanner && (
+                          <div
+                            role="alert"
+                            className="mt-2 first:mt-0 flex items-start gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-[12px] text-red-800"
+                          >
+                            <AlertCircle
+                              size={14}
+                              className="shrink-0 mt-0.5 text-red-600"
+                              aria-hidden="true"
+                            />
+                            <span className="font-medium break-words">{msg.errorBanner}</span>
+                          </div>
+                        )}
+                        {!isContinuingThis && i > 0 && hasDisplayText && (
                           <div className="mt-1.5 pt-1 border-t border-slate-100 flex justify-end">
                             <button
                               type="button"
@@ -1000,7 +1608,8 @@ const UserChatbot: React.FC = () => {
                           </div>
                         )}
                       </>
-                    )}
+                      );
+                    })()}
                   </div>
                   {isLastUserMsg && sendStatus && (
                     <div className={`qc-u005-st ${sendStatus === 'sent' ? 'is-ok' : ''}`}>
@@ -1015,7 +1624,7 @@ const UserChatbot: React.FC = () => {
               );
             })}
 
-            {sending && streamingText && (
+            {sending && continuingMessageId === null && streamingText && (
               <div className="flex gap-2 max-w-[88%] sm:max-w-[85%]">
                 <div
                   aria-hidden="true"
@@ -1033,7 +1642,7 @@ const UserChatbot: React.FC = () => {
               </div>
             )}
 
-            {sending && !streamingText && (
+            {sending && continuingMessageId === null && !streamingText && (
               <div
                 className="flex gap-2 max-w-[85%]"
                 role="status"
@@ -1092,7 +1701,9 @@ const UserChatbot: React.FC = () => {
               <div className="px-3.5 pt-2.5 pb-1 flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-2 text-[11.5px] font-semibold text-slate-500">
                   <span className="w-2 h-2 rounded-full bg-primary animate-pulse" aria-hidden="true" />
-                  Gia sư AI đang trả lời...
+                  {continuingMessageId !== null
+                    ? 'Gia sư AI đang viết tiếp...'
+                    : 'Gia sư AI đang trả lời...'}
                 </span>
                 <button
                   type="button"
@@ -1119,19 +1730,30 @@ const UserChatbot: React.FC = () => {
                 className={`qc-u005-cp ${composerShake ? 'is-shake' : ''}`}
                 onAnimationEnd={() => setComposerShake(false)}
               >
-                <input
+                <textarea
                   ref={inputRef}
                   id={inputId}
-                  type="text"
+                  rows={Math.min(5, Math.max(1, input.split('\n').length))}
                   maxLength={MAX_TUTOR_MESSAGE_CHARS}
                   disabled={sending || clearing}
                   className="qc-u005-in"
-                  placeholder="Hỏi bài AI..."
+                  placeholder="Hỏi bài AI... (Shift+Enter xuống dòng)"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
+                  onCompositionEnd={(e) => {
+                    lastCompositionEndAtRef.current = e.timeStamp;
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && e.nativeEvent.isComposing) {
+                    if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
+                      if (e.nativeEvent.isComposing) return;
+                      if (
+                        lastCompositionEndAtRef.current !== null &&
+                        Math.abs(e.timeStamp - lastCompositionEndAtRef.current) < 50
+                      ) {
+                        return;
+                      }
+                      e.currentTarget.form?.requestSubmit();
                     }
                   }}
                 />
