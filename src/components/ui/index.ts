@@ -27,3 +27,6 @@ export type { QuestionContentRendererProps } from './QuestionContentRenderer';
 
 export { ExcelUploadDropzone } from './ExcelUploadDropzone';
 export type { ExcelUploadDropzoneProps } from './ExcelUploadDropzone';
+
+export { SearchableCategoryFilter } from './SearchableCategoryFilter';
+export type { SearchableCategoryFilterProps } from './SearchableCategoryFilter';

@@ -16,6 +16,7 @@ import {
 import { getImageUrl } from '../../utils/imageUrl';
 import {
   AlertCircle,
+  AlertTriangle,
   BookOpen,
   Bot,
   CheckCircle2,
@@ -42,9 +43,11 @@ type OptionKey = (typeof OPTION_KEYS)[number];
 interface ApiErrorShape {
   response?: {
     status?: number;
+    headers?: Record<string, string | undefined>;
     data?: {
       message?: string;
       code?: string;
+      retryAfterSeconds?: number;
     };
   };
 }
@@ -105,7 +108,12 @@ const WrongQuestions: React.FC = () => {
   const [cardErrors, setCardErrors] = useState<Record<number, string>>({});
   const [askingAiIds, setAskingAiIds] = useState<Record<number, boolean>>({});
   const [aiPanelOpen, setAiPanelOpen] = useState<Record<number, boolean>>({});
-  const [aiResponses, setAiResponses] = useState<Record<number, { mode: string; answer: string }>>({});
+  const [aiResponses, setAiResponses] = useState<
+    Record<
+      number,
+      { mode: string; answer: string; isTruncated?: boolean; finishReason?: string | null }
+    >
+  >({});
   const [aiErrors, setAiErrors] = useState<Record<number, string>>({});
   const [sessionDismissedCount, setSessionDismissedCount] = useState(0);
   const [viewMode, setViewMode] = useState<'list' | 'focus'>('list');
@@ -405,7 +413,7 @@ const WrongQuestions: React.FC = () => {
     }
   };
 
-  const handleAskAi = async (item: WrongQuestionItem) => {
+  const handleAskAi = async (item: WrongQuestionItem, forceRefresh = false) => {
     const targetQuestionId = item.questionId;
     if (practicingId === targetQuestionId || dismissingId === targetQuestionId) return;
 
@@ -415,7 +423,13 @@ const WrongQuestions: React.FC = () => {
     }
 
     const expectedMode = item.mastered ? 'explain' : 'hint';
-    if (aiResponses[targetQuestionId]?.mode === expectedMode && !aiPanelOpen[targetQuestionId]) {
+    const existingAi = aiResponses[targetQuestionId];
+    if (
+      !forceRefresh &&
+      existingAi?.mode === expectedMode &&
+      !existingAi?.isTruncated &&
+      !aiPanelOpen[targetQuestionId]
+    ) {
       setAiPanelOpen((prev) => ({ ...prev, [targetQuestionId]: true }));
       return;
     }
@@ -433,11 +447,21 @@ const WrongQuestions: React.FC = () => {
     try {
       const res = await examResultsApi.askWrongQuestionAi(targetQuestionId);
       const data = res.data;
+      if (!data?.answer || !data.answer.trim()) {
+        setAiErrors((prev) => ({
+          ...prev,
+          [targetQuestionId]: 'Gia sư AI chưa trả về nội dung hợp lệ. Vui lòng thử lại.',
+        }));
+        return;
+      }
+
       setAiResponses((prev) => ({
         ...prev,
         [targetQuestionId]: {
           mode: data.mode,
           answer: data.answer,
+          isTruncated: Boolean(data.isTruncated),
+          finishReason: data.finishReason ?? null,
         },
       }));
     } catch (e: unknown) {
@@ -445,6 +469,13 @@ const WrongQuestions: React.FC = () => {
       const status = err.response?.status;
       const code = err.response?.data?.code;
       const serverMsg = err.response?.data?.message;
+      const retryAfterHeader = err.response?.headers?.['retry-after'];
+      const retryAfterSeconds =
+        typeof err.response?.data?.retryAfterSeconds === 'number'
+          ? err.response.data.retryAfterSeconds
+          : retryAfterHeader
+            ? Number.parseInt(retryAfterHeader, 10)
+            : undefined;
 
       if (
         status === 404 ||
@@ -458,17 +489,27 @@ const WrongQuestions: React.FC = () => {
         });
         await reloadCurrentPage(page);
       } else {
+        const retrySuffix =
+          typeof retryAfterSeconds === 'number' &&
+          Number.isFinite(retryAfterSeconds) &&
+          retryAfterSeconds > 0 &&
+          (!serverMsg || !serverMsg.includes(String(retryAfterSeconds)))
+            ? ` (Vui lòng thử lại sau khoảng ${retryAfterSeconds} giây).`
+            : '';
+
         const fallbackMsg =
           status === 429
-            ? 'Bạn đã yêu cầu gia sư AI quá nhiều lần. Vui lòng thử lại sau ít phút.'
-            : status === 400
+            ? 'Bạn đã yêu cầu gia sư AI quá nhiều lần hoặc chạm giới hạn tần suất.'
+            : status === 400 || status === 413
               ? 'Nội dung câu hỏi vượt quá giới hạn xử lý của gia sư AI.'
-              : status === 503
-                ? 'Dịch vụ gia sư AI hiện tạm thời gián đoạn. Vui lòng thử lại sau.'
-                : 'Không thể kết nối gia sư AI lúc này. Vui lòng thử lại.';
+              : status === 504
+                ? 'Gia sư AI phản hồi quá thời gian cho phép. Vui lòng thử lại sau.'
+                : status === 503
+                  ? 'Dịch vụ gia sư AI hiện tạm thời gián đoạn. Vui lòng thử lại sau.'
+                  : 'Không thể kết nối gia sư AI lúc này. Vui lòng thử lại.';
         setAiErrors((prev) => ({
           ...prev,
-          [targetQuestionId]: serverMsg || fallbackMsg,
+          [targetQuestionId]: `${serverMsg || fallbackMsg}${retrySuffix}`,
         }));
       }
     } finally {
@@ -1135,14 +1176,47 @@ const WrongQuestions: React.FC = () => {
                         ) : aiError ? (
                           <div
                             role="alert"
-                            className="mt-2.5 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800"
+                            className="mt-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800"
                           >
-                            <AlertCircle size={16} className="mt-0.5 shrink-0 text-red-600" aria-hidden="true" />
-                            <span>{aiError}</span>
+                            <div className="flex items-start gap-2">
+                              <AlertCircle size={16} className="mt-0.5 shrink-0 text-red-600" aria-hidden="true" />
+                              <span>{aiError}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleAskAi(item, true)}
+                              className="inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0 rounded-lg bg-red-600 hover:bg-red-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                            >
+                              <RefreshCw size={12} aria-hidden="true" />
+                              Thử lại
+                            </button>
                           </div>
                         ) : aiResponse ? (
-                          <div className="mt-2.5 text-sm leading-relaxed text-slate-800 min-w-0">
-                            <MarkdownRenderer content={aiResponse.answer} />
+                          <div className="mt-2.5 space-y-2.5 min-w-0">
+                            <div className="text-sm leading-relaxed text-slate-800 min-w-0">
+                              <MarkdownRenderer content={aiResponse.answer} />
+                            </div>
+                            {aiResponse.isTruncated && (
+                              <div
+                                role="status"
+                                className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                              >
+                                <div className="flex items-start gap-2">
+                                  <AlertTriangle size={15} className="mt-0.5 shrink-0 text-amber-700" aria-hidden="true" />
+                                  <span>
+                                    Phản hồi của AI bị cắt ngắn do chạm giới hạn độ dài hoặc gián đoạn giữa chừng. Nội dung phía trên có thể chưa đầy đủ.
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleAskAi(item, true)}
+                                  className="inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0 rounded-lg bg-amber-600 hover:bg-amber-700 px-2.5 py-1 text-xs font-semibold text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600/50"
+                                >
+                                  <RefreshCw size={12} aria-hidden="true" />
+                                  Tạo lại
+                                </button>
+                              </div>
+                            )}
                           </div>
                         ) : null}
                       </div>

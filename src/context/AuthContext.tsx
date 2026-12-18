@@ -45,13 +45,18 @@ const isTokenExpired = (token: string | null): boolean => {
   return false;
 };
 
-const clearUserChatSessionStorage = () => {
+const clearChatSessionStorage = () => {
   try {
     sessionStorage.removeItem('user_chat_messages');
     const keysToRemove: string[] = [];
     for (let i = 0; i < sessionStorage.length; i++) {
       const key = sessionStorage.key(i);
-      if (key && key.startsWith('user_chat_messages_')) {
+      if (
+        key &&
+        (key.startsWith('user_chat_messages_') ||
+          key.startsWith('quiz_chat_messages_') ||
+          key.startsWith('quiz_draft_exam_'))
+      ) {
         keysToRemove.push(key);
       }
     }
@@ -64,7 +69,7 @@ const clearUserChatSessionStorage = () => {
 const clearPersistedAuth = () => {
   localStorage.removeItem('token');
   localStorage.removeItem('user');
-  clearUserChatSessionStorage();
+  clearChatSessionStorage();
 };
 
 const decodeParamValue = (raw: string | null): string | null => {
@@ -151,7 +156,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           : parseStoredUser(JSON.stringify(data.user));
       if (!nextUser) return;
 
-      clearUserChatSessionStorage();
+      clearChatSessionStorage();
       localStorage.setItem('token', data.token);
       localStorage.setItem('user', JSON.stringify(nextUser));
       setAuthState({ token: data.token, user: nextUser });
@@ -176,7 +181,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       user: User;
       activeExamSession?: ActiveExamSession | null;
     };
-    clearUserChatSessionStorage();
+    clearChatSessionStorage();
     localStorage.setItem('token', nextToken);
     localStorage.setItem('user', JSON.stringify(nextUser));
 

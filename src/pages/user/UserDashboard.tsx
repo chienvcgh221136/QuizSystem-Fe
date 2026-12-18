@@ -26,7 +26,10 @@ import {
   Sparkles,
   Play,
   RotateCcw,
+  CalendarClock,
+  HelpCircle,
 } from 'lucide-react';
+import { formatVietnamDateTime } from '../../utils/examTime';
 import './UserDashboard.css';
 
 type Exam = UserExamItem;
@@ -164,6 +167,9 @@ const UserDashboard: React.FC = () => {
   const [toast, setToast] = useState<{ message: string; variant: 'error' | 'info' } | null>(null);
   const [morphingExamId, setMorphingExamId] = useState<number | null>(null);
   const carouselRef = useRef<HTMLDivElement>(null);
+  const prevBtnRef = useRef<HTMLButtonElement>(null);
+  const nextBtnRef = useRef<HTMLButtonElement>(null);
+  const lastNavDirectionRef = useRef<'prev' | 'next' | null>(null);
   const heroRef = useRef<HTMLElement>(null);
 
   const loadDashboard = useCallback(async (isMounted?: () => boolean) => {
@@ -373,10 +379,25 @@ const UserDashboard: React.FC = () => {
       return;
     }
     const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
-    setScrollEdges({
+    const nextEdges = {
       left: el.scrollLeft > 8,
       right: maxScroll > 8 && el.scrollLeft < maxScroll - 8,
-    });
+    };
+    setScrollEdges(nextEdges);
+
+    // Chuyển focus sang nút đối diện nếu nút vừa bấm bị disabled ở mép carousel
+    const activeEl = document.activeElement;
+    if (lastNavDirectionRef.current === 'prev' && !nextEdges.left && activeEl === prevBtnRef.current) {
+      lastNavDirectionRef.current = null;
+      if (nextEdges.right) nextBtnRef.current?.focus();
+    } else if (
+      lastNavDirectionRef.current === 'next' &&
+      !nextEdges.right &&
+      activeEl === nextBtnRef.current
+    ) {
+      lastNavDirectionRef.current = null;
+      if (nextEdges.left) prevBtnRef.current?.focus();
+    }
   }, []);
 
   useEffect(() => {
@@ -398,14 +419,18 @@ const UserDashboard: React.FC = () => {
   const scrollCarousel = (direction: 'prev' | 'next') => {
     const el = carouselRef.current;
     if (!el) return;
+    lastNavDirectionRef.current = direction;
     const distance = Math.max(280, Math.round(el.clientWidth * 0.75));
+    const reduceMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     el.scrollBy({
       left: direction === 'next' ? distance : -distance,
-      behavior: 'smooth',
+      behavior: reduceMotion ? 'auto' : 'smooth',
     });
   };
 
-  const renderExamCard = (exam: Exam, key: string) => {
+  const renderExamCard = (exam: Exam, key: string, slideIndex: number, totalSlides: number) => {
     const attempt = attemptByExamId.get(exam.examId);
     const resolvedStatus = exam.attemptStatus ?? attempt?.status ?? null;
     const isCompleted = isCompletedAttemptStatus(resolvedStatus);
@@ -413,6 +438,7 @@ const UserDashboard: React.FC = () => {
     const { percentage: pct, passed } = resolveAttemptMetrics(attempt);
     const statusBadge = getAttemptStatusBadge(resolvedStatus);
     const availability = exam.availabilityStatus || 'Open';
+    const isAssignedExam = exam.accessMode === 'Assigned';
     const scorePct =
       attempt && isCompleted
         ? Math.min(
@@ -431,11 +457,16 @@ const UserDashboard: React.FC = () => {
         : 'bg-emerald-50 text-emerald-700'
       : isInProgress
         ? 'bg-amber-50 text-amber-700'
-        : 'bg-primary-light text-primary';
+        : isAssignedExam && availability === 'Overdue'
+          ? 'bg-red-50 text-red-600'
+          : 'bg-primary-light text-primary';
 
     return (
       <article
         key={key}
+        role="group"
+        aria-roledescription="slide"
+        aria-label={`${slideIndex + 1} / ${totalSlides}: ${exam.title}`}
         style={
           morphingExamId === exam.examId
             ? { viewTransitionName: 'exam-card-morph' }
@@ -459,19 +490,27 @@ const UserDashboard: React.FC = () => {
             <Badge status="In_Progress" dot>
               Đang làm bài
             </Badge>
-          ) : exam.accessMode === 'Assigned' && (availability === 'Upcoming' || availability === 'Overdue') ? (
+          ) : isAssignedExam && (availability === 'Upcoming' || availability === 'Overdue') ? (
             <Badge status={availability as 'Upcoming' | 'Overdue'} dot />
           ) : (
             <Badge status="NotStarted" />
           )}
         </div>
 
-        <div>
+        <div className="flex-1 flex flex-col">
+          <div className="flex flex-wrap items-center gap-1.5 mb-2">
+            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-surface-muted text-slate-600 text-[11px] font-semibold truncate max-w-[160px]">
+              {exam.category || 'Chung'}
+            </span>
+            {isAssignedExam && <Badge status="Assigned" />}
+          </div>
+
           <h3 className="text-sm font-bold text-slate-900 leading-snug line-clamp-2 min-h-[2.5rem]">
             {exam.title}
           </h3>
-          {isCompleted && attempt && (
-            <div className="mt-2">
+
+          {isCompleted && attempt ? (
+            <div className="mt-3 pt-1">
               <div className="flex items-center justify-between text-xs font-bold mb-1">
                 <span className={scoreStyle.text}>
                   Điểm gần nhất: {attempt.score}/{attempt.maxScore}
@@ -485,18 +524,64 @@ const UserDashboard: React.FC = () => {
                 />
               </div>
             </div>
+          ) : exam.description ? (
+            <p className="mt-2 text-xs text-slate-500 line-clamp-2 leading-relaxed min-h-[2.25rem]">
+              {exam.description}
+            </p>
+          ) : (
+            <p className="mt-2 text-xs text-slate-400 leading-relaxed min-h-[2.25rem]">
+              {isInProgress
+                ? 'Bạn đang làm dở bài thi này, nhấn tiếp tục để hoàn thành.'
+                : 'Nhấn bắt đầu để xem hướng dẫn chi tiết và làm bài.'}
+            </p>
           )}
-        </div>
 
-        <div className="flex flex-col gap-1 mt-auto text-xs text-slate-600">
-          <span className="flex items-center gap-1.5">
-            <FileText size={12} className="shrink-0 text-slate-500" aria-hidden="true" />
-            <span className="truncate">{exam.category || 'Chung'}</span>
-          </span>
-          <span className="flex items-center gap-1.5">
-            <Clock size={12} className="shrink-0 text-slate-500" aria-hidden="true" />
-            <span>{exam.timeLimit} phút</span>
-          </span>
+          <div className="mt-auto pt-3 border-t border-slate-100 flex flex-col gap-1.5 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
+              <span className="inline-flex items-center gap-1">
+                <Clock size={12} className="shrink-0 text-slate-500" aria-hidden="true" />
+                <span>{exam.timeLimit} phút</span>
+              </span>
+              {exam.level && (
+                <>
+                  <span className="text-slate-300" aria-hidden="true">
+                    ·
+                  </span>
+                  <span>{exam.level}</span>
+                </>
+              )}
+              {typeof exam.questionCount === 'number' && exam.questionCount > 0 && (
+                <>
+                  <span className="text-slate-300" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <HelpCircle size={11} className="shrink-0 text-slate-400" aria-hidden="true" />
+                    <span>{exam.questionCount} câu</span>
+                  </span>
+                </>
+              )}
+            </div>
+
+            {isAssignedExam && !isCompleted && !isInProgress && (exam.dueAt || exam.openAt) && (
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <CalendarClock size={12} className="shrink-0 text-slate-500" aria-hidden="true" />
+                {availability === 'Upcoming' && exam.openAt ? (
+                  <span className="text-blue-700 font-semibold truncate">
+                    Mở đề: {formatVietnamDateTime(exam.openAt)}
+                  </span>
+                ) : (
+                  <span
+                    className={`truncate ${
+                      availability === 'Overdue' ? 'text-red-600 font-semibold' : 'text-slate-600'
+                    }`}
+                  >
+                    Hạn nộp: {exam.dueAt ? formatVietnamDateTime(exam.dueAt) : 'Không giới hạn'}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center gap-2 mt-1">
@@ -797,6 +882,7 @@ const UserDashboard: React.FC = () => {
 
         {/* Exams carousel */}
         <section
+          aria-roledescription="carousel"
           aria-label="Đề thi sẵn có"
           className="flex flex-col gap-3.5"
         >
@@ -831,28 +917,6 @@ const UserDashboard: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2 ml-auto">
-              {filteredExams.length > 1 && (
-                <div className="hidden sm:flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={!scrollEdges.left}
-                    onClick={() => scrollCarousel('prev')}
-                    aria-label="Cuộn sang trái"
-                    className="w-8 h-8 rounded-lg border border-surface-border bg-surface-card flex items-center justify-center text-slate-600 hover:text-primary hover:border-primary/40 disabled:opacity-35 disabled:pointer-events-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                  >
-                    <ChevronLeft size={16} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!scrollEdges.right}
-                    onClick={() => scrollCarousel('next')}
-                    aria-label="Cuộn sang phải"
-                    className="w-8 h-8 rounded-lg border border-surface-border bg-surface-card flex items-center justify-center text-slate-600 hover:text-primary hover:border-primary/40 disabled:opacity-35 disabled:pointer-events-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                  >
-                    <ChevronRight size={16} aria-hidden="true" />
-                  </button>
-                </div>
-              )}
               <button
                 type="button"
                 onClick={() => navigate('/user/exams')}
@@ -908,12 +972,41 @@ const UserDashboard: React.FC = () => {
               data-fade-left={scrollEdges.left ? 'true' : 'false'}
               data-fade-right={scrollEdges.right ? 'true' : 'false'}
             >
+              {(scrollEdges.left || scrollEdges.right) && (
+                <div className="qc-dash-carousel-controls pointer-events-none absolute inset-y-0 left-1 right-1 sm:-left-3.5 sm:-right-3.5 z-20 flex items-center justify-between pb-2">
+                  <button
+                    ref={prevBtnRef}
+                    type="button"
+                    disabled={!scrollEdges.left}
+                    onClick={() => scrollCarousel('prev')}
+                    aria-label="Xem các đề trước"
+                    className="qc-dash-carousel-nav pointer-events-auto w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-slate-800/75 hover:bg-slate-900/90 text-white border border-white/25 shadow-lg backdrop-blur-sm flex items-center justify-center disabled:opacity-30 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                  >
+                    <ChevronLeft size={18} aria-hidden="true" />
+                  </button>
+                  <button
+                    ref={nextBtnRef}
+                    type="button"
+                    disabled={!scrollEdges.right}
+                    onClick={() => scrollCarousel('next')}
+                    aria-label="Xem các đề tiếp theo"
+                    className="qc-dash-carousel-nav pointer-events-auto w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-slate-800/75 hover:bg-slate-900/90 text-white border border-white/25 shadow-lg backdrop-blur-sm flex items-center justify-center disabled:opacity-30 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                  >
+                    <ChevronRight size={18} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+
               <div
                 ref={carouselRef}
+                role="group"
+                aria-label="Danh sách đề thi"
                 onScroll={syncCarouselEdges}
-                className="qc-dash-carousel flex items-stretch gap-4 overflow-x-auto snap-x snap-mandatory pb-2 scroll-smooth"
+                className="qc-dash-carousel flex items-stretch gap-4 overflow-x-auto snap-x snap-mandatory pb-2"
               >
-                {filteredExams.map((exam) => renderExamCard(exam, `exam-${exam.examId}`))}
+                {filteredExams.map((exam, idx) =>
+                  renderExamCard(exam, `exam-${exam.examId}`, idx, filteredExams.length)
+                )}
               </div>
             </div>
           )}

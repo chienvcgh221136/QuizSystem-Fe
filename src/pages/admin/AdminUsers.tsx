@@ -7,6 +7,7 @@ import {
   isCompletedAttemptStatus,
   resolveAttemptMetrics,
   usersApi,
+  type AdminCreatedExamHistoryItem,
 } from '../../api/services';
 import { stripCreatedByAI } from '../../utils/strings';
 import {
@@ -34,6 +35,9 @@ import {
   ChevronRight,
   Power,
   Layers,
+  FileText,
+  Sparkles,
+  BookOpen,
 } from 'lucide-react';
 import { Modal, ConfirmDialog, Toast, Badge, GliderTabs } from '../../components/ui';
 import ExcelUserImportModal from '../../components/admin/ExcelUserImportModal';
@@ -66,7 +70,7 @@ interface ExamHistory {
 }
 
 type RoleFilter = 'All' | 'User' | 'Admin';
-type SortOrder = 'newest' | 'oldest' | 'name_asc';
+type StatusFilter = 'all' | 'active' | 'inactive';
 
 const PAGE_SIZE = 15;
 
@@ -112,7 +116,7 @@ const AdminUsers: React.FC = () => {
   );
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('All');
   const [togglingActiveId, setTogglingActiveId] = useState<number | null>(null);
-  const [sortOrder, setSortOrder] = useState<SortOrder>('newest');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [currentPage, setCurrentPage] = useState(1);
 
   const [showModal, setShowModal] = useState(() => searchParams.get('action') === 'create');
@@ -130,6 +134,7 @@ const AdminUsers: React.FC = () => {
   const [showHistory, setShowHistory] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [history, setHistory] = useState<ExamHistory[]>([]);
+  const [createdExams, setCreatedExams] = useState<AdminCreatedExamHistoryItem[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
@@ -146,7 +151,7 @@ const AdminUsers: React.FC = () => {
   } | null>(null);
 
   const searchInputId = useId();
-  const sortSelectId = useId();
+  const statusFilterSelectId = useId();
   const usernameId = useId();
   const fullNameId = useId();
   const emailId = useId();
@@ -279,12 +284,22 @@ const AdminUsers: React.FC = () => {
     setLoadingHistory(true);
     setHistoryError(null);
     setHistory([]);
+    setCreatedExams([]);
     try {
-      const res = await usersApi.getHistory(user.userId);
-      setHistory(Array.isArray(res.data) ? res.data : []);
+      if (user.role === 'Admin') {
+        const res = await usersApi.getCreatedExams(user.userId);
+        setCreatedExams(Array.isArray(res.data) ? res.data : []);
+      } else {
+        const res = await usersApi.getHistory(user.userId);
+        setHistory(Array.isArray(res.data) ? res.data : []);
+      }
     } catch (e) {
       console.error(e);
-      setHistoryError('Không thể tải lịch sử làm bài của người dùng này.');
+      setHistoryError(
+        user.role === 'Admin'
+          ? 'Không thể tải lịch sử tạo đề thi của quản trị viên này.'
+          : 'Không thể tải lịch sử làm bài của người dùng này.'
+      );
     } finally {
       setLoadingHistory(false);
     }
@@ -322,6 +337,8 @@ const AdminUsers: React.FC = () => {
     const filtered = users.filter((u) => {
       if (roleFilter === 'Admin' && u.role !== 'Admin') return false;
       if (roleFilter === 'User' && u.role === 'Admin') return false;
+      if (statusFilter === 'active' && u.isActive === false) return false;
+      if (statusFilter === 'inactive' && u.isActive !== false) return false;
       if (!q) return true;
       return (
         u.username.toLowerCase().includes(q) ||
@@ -331,16 +348,11 @@ const AdminUsers: React.FC = () => {
     });
 
     return [...filtered].sort((a, b) => {
-      if (sortOrder === 'name_asc') {
-        const nameA = (a.fullName || a.username).trim();
-        const nameB = (b.fullName || b.username).trim();
-        return nameA.localeCompare(nameB, 'vi', { sensitivity: 'base' });
-      }
       const timeA = new Date(a.createdAt).getTime() || 0;
       const timeB = new Date(b.createdAt).getTime() || 0;
-      return sortOrder === 'oldest' ? timeA - timeB : timeB - timeA;
+      return timeB - timeA;
     });
-  }, [users, roleFilter, search, sortOrder]);
+  }, [users, roleFilter, statusFilter, search]);
 
   const totalPages = Math.max(1, Math.ceil(filteredAndSorted.length / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
@@ -351,11 +363,13 @@ const AdminUsers: React.FC = () => {
   const startIndex = filteredAndSorted.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
   const endIndex = Math.min(safePage * PAGE_SIZE, filteredAndSorted.length);
 
-  const hasActiveFilters = search.trim().length > 0 || roleFilter !== 'All';
+  const hasActiveFilters =
+    search.trim().length > 0 || roleFilter !== 'All' || statusFilter !== 'all';
 
   const resetFilters = () => {
     setSearch('');
     setRoleFilter('All');
+    setStatusFilter('all');
     setCurrentPage(1);
   };
 
@@ -518,21 +532,21 @@ const AdminUsers: React.FC = () => {
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <div className="flex items-center gap-2">
-              <label htmlFor={sortSelectId} className="text-xs font-semibold text-slate-500 whitespace-nowrap">
-                Sắp xếp:
+              <label htmlFor={statusFilterSelectId} className="text-xs font-semibold text-slate-500 whitespace-nowrap">
+                Trạng thái:
               </label>
               <select
-                id={sortSelectId}
-                value={sortOrder}
+                id={statusFilterSelectId}
+                value={statusFilter}
                 onChange={(e) => {
-                  setSortOrder(e.target.value as SortOrder);
+                  setStatusFilter(e.target.value as StatusFilter);
                   setCurrentPage(1);
                 }}
                 className="px-3 py-2 bg-surface-bg border border-surface-border rounded-xl text-xs font-semibold text-slate-800 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 cursor-pointer"
               >
-                <option value="newest">Mới tạo nhất</option>
-                <option value="oldest">Cũ nhất</option>
-                <option value="name_asc">Tên A → Z</option>
+                <option value="all">Tất cả trạng thái</option>
+                <option value="active">Còn hoạt động</option>
+                <option value="inactive">Đã vô hiệu hóa</option>
               </select>
             </div>
 
@@ -669,7 +683,11 @@ const AdminUsers: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => void openHistory(user)}
-                          aria-label={`Xem lịch sử làm bài của ${user.fullName || user.username}`}
+                          aria-label={
+                            user.role === 'Admin'
+                              ? `Xem lịch sử tạo đề thi của ${user.fullName || user.username}`
+                              : `Xem lịch sử làm bài của ${user.fullName || user.username}`
+                          }
                           className="px-3 py-1.5 text-xs font-semibold text-primary-dark bg-primary-light/80 hover:bg-primary-light rounded-xl inline-flex items-center gap-1.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                         >
                           <History size={14} aria-hidden="true" /> Lịch sử
@@ -836,7 +854,11 @@ const AdminUsers: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => void openHistory(user)}
-                                aria-label={`Xem lịch sử làm bài của ${user.fullName || user.username}`}
+                                aria-label={
+                                  user.role === 'Admin'
+                                    ? `Xem lịch sử tạo đề thi của ${user.fullName || user.username}`
+                                    : `Xem lịch sử làm bài của ${user.fullName || user.username}`
+                                }
                                 className="h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-primary-dark bg-primary-light/70 hover:bg-primary-light rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                               >
                                 <History size={14} aria-hidden="true" />
@@ -1129,8 +1151,12 @@ const AdminUsers: React.FC = () => {
           title={selectedUser ? selectedUser.fullName || selectedUser.username : ''}
           subtitle={
             selectedUser
-              ? `@${selectedUser.username} · Lịch sử bài thi đã thực hiện`
-              : 'Lịch sử bài thi đã thực hiện'
+              ? `@${selectedUser.username} · ${
+                  selectedUser.role === 'Admin'
+                    ? 'Lịch sử tạo đề thi'
+                    : 'Lịch sử bài thi đã thực hiện'
+                }`
+              : 'Lịch sử'
           }
           size="2xl"
           headerIcon={
@@ -1164,6 +1190,138 @@ const AdminUsers: React.FC = () => {
               <AlertCircle size={26} className="text-red-600" aria-hidden="true" />
               <p className="text-sm font-semibold text-red-800">{historyError}</p>
             </div>
+          ) : selectedUser?.role === 'Admin' ? (
+            createdExams.length === 0 ? (
+              <div className="text-center py-14 bg-surface-bg rounded-2xl border border-dashed border-surface-border">
+                <FileText size={42} className="mx-auto text-slate-400 mb-3" aria-hidden="true" />
+                <p className="text-slate-600 text-sm font-medium">
+                  Quản trị viên này chưa tạo đề thi nào.
+                </p>
+              </div>
+            ) : (
+              (() => {
+                const publishedCount = createdExams.filter((e) => e.status === 'Published').length;
+                const draftCount = createdExams.filter((e) => e.status === 'Draft').length;
+                const archivedCount = createdExams.filter((e) => e.status === 'Archived').length;
+                const aiCount = createdExams.filter((e) => e.createdByAI).length;
+                const manualCount = createdExams.length - aiCount;
+
+                return (
+                  <div className="space-y-4">
+                    {/* Summary Card */}
+                    <div className="rounded-2xl bg-gradient-to-br from-[#093718] via-[#0e5224] to-[#1b8f3d] p-5 text-white grid grid-cols-1 sm:grid-cols-3 gap-4 shadow-md">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                          <FileText className="text-emerald-200" size={20} aria-hidden="true" />
+                        </div>
+                        <div>
+                          <div className="text-[11px] font-bold text-emerald-100/80 uppercase tracking-wider">
+                            Tổng đề đã tạo
+                          </div>
+                          <div className="text-2xl font-black tabular-nums">
+                            {createdExams.length}
+                          </div>
+                          <div className="text-[11px] text-emerald-100/80 mt-0.5">
+                            {aiCount > 0
+                              ? `${aiCount} đề AI · ${manualCount} thủ công`
+                              : 'Tạo thủ công'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="sm:border-l sm:border-white/15 sm:pl-4">
+                        <div className="text-[11px] font-bold text-emerald-100/80 uppercase tracking-wider">
+                          Đã xuất bản
+                        </div>
+                        <div className="text-2xl font-black tabular-nums mt-0.5">
+                          {publishedCount}{' '}
+                          <span className="text-xs font-medium text-emerald-100/80">
+                            / {createdExams.length} đề
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="sm:border-l sm:border-white/15 sm:pl-4">
+                        <div className="text-[11px] font-bold text-emerald-100/80 uppercase tracking-wider">
+                          Bản nháp & lưu trữ
+                        </div>
+                        <div className="text-2xl font-black tabular-nums mt-0.5">
+                          {draftCount}{' '}
+                          <span className="text-xs font-medium text-emerald-100/80">
+                            nháp{archivedCount > 0 ? ` · ${archivedCount} lưu trữ` : ''}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="text-xs font-bold text-slate-600 uppercase tracking-wider px-1">
+                      Danh sách đề thi đã tạo ({createdExams.length})
+                    </div>
+
+                    {createdExams.map((exam) => {
+                      const examStatus =
+                        exam.status === 'Published' ||
+                        exam.status === 'Draft' ||
+                        exam.status === 'Archived'
+                          ? exam.status
+                          : 'Draft';
+
+                      return (
+                        <div
+                          key={exam.examId}
+                          className="bg-surface-card border border-surface-border rounded-2xl p-4 hover:border-primary/35 transition-all shadow-sm"
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="flex-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                                <h4 className="font-bold text-slate-900 break-words">
+                                  {stripCreatedByAI(exam.title)}
+                                </h4>
+                                <Badge status={examStatus} size="sm" dot />
+                                <Badge
+                                  status={exam.accessMode === 'Assigned' ? 'Assigned' : 'Public'}
+                                  size="sm"
+                                />
+                                {exam.createdByAI && (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200">
+                                    <Sparkles size={11} aria-hidden="true" />
+                                    AI tạo đề
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 font-medium">
+                                <span className="inline-flex items-center gap-1">
+                                  <BookOpen size={12} aria-hidden="true" />
+                                  {exam.category || 'Chung'} · {exam.level || 'Trung cấp'}
+                                </span>
+                                <span>{exam.questionCount} câu</span>
+                                {exam.timeLimit != null && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <Clock size={12} aria-hidden="true" />
+                                    {exam.timeLimit} phút
+                                  </span>
+                                )}
+                                {exam.createdAt && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <History size={12} aria-hidden="true" />
+                                    Tạo lúc: {exam.createdAt}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="px-3 py-2 rounded-xl border border-surface-border bg-surface-bg text-xs font-bold text-slate-700 shrink-0 tabular-nums self-start sm:self-auto">
+                              {exam.attemptCount} lượt thi
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()
+            )
           ) : history.length === 0 ? (
             <div className="text-center py-14 bg-surface-bg rounded-2xl border border-dashed border-surface-border">
               <History size={42} className="mx-auto text-slate-400 mb-3" aria-hidden="true" />

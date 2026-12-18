@@ -15,7 +15,7 @@ import {
   getServerNowMs,
 } from '../../utils/examTime';
 import UserLayout from '../../layouts/UserLayout';
-import { Badge, Toast } from '../../components/ui';
+import { Badge, SearchableCategoryFilter, Toast } from '../../components/ui';
 import {
   Clock,
   FileText,
@@ -1038,38 +1038,14 @@ const AllExams: React.FC = () => {
             {(categories.length > 1 || levels.length > 1) && (
               <div className="flex flex-wrap items-center gap-y-2 gap-x-4 pt-2.5 border-t border-slate-100">
                 {categories.length > 1 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs font-bold text-slate-500 uppercase tracking-wider mr-1">
-                      Chủ đề:
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => updateFilterParam('cat', '')}
-                      className={`qc-exams-chip px-3 py-1 rounded-full text-xs font-semibold ${
-                        selectedCategory === ''
-                          ? 'bg-primary text-white shadow-sm shadow-primary/25'
-                          : 'bg-surface-muted text-slate-600 hover:bg-primary-light/70 hover:text-primary-dark'
-                      }`}
-                    >
-                      Tất cả ({categoryCounts.total})
-                    </button>
-                    {categories.map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() =>
-                          updateFilterParam('cat', selectedCategory === cat ? '' : cat)
-                        }
-                        className={`qc-exams-chip px-3 py-1 rounded-full text-xs font-semibold ${
-                          selectedCategory === cat
-                            ? 'bg-primary text-white shadow-sm shadow-primary/25'
-                            : 'bg-surface-muted text-slate-600 hover:bg-primary-light/70 hover:text-primary-dark'
-                        }`}
-                      >
-                        {cat} ({categoryCounts.map.get(cat) ?? 0})
-                      </button>
-                    ))}
-                  </div>
+                  <SearchableCategoryFilter
+                    key={activeTab}
+                    categories={categories}
+                    selectedCategory={selectedCategory}
+                    totalCount={categoryCounts.total}
+                    categoryCounts={categoryCounts.map}
+                    onSelect={(cat) => updateFilterParam('cat', cat)}
+                  />
                 )}
 
                 {levels.length > 1 && (

@@ -116,6 +116,27 @@ export interface AdminExamsPagedResponse {
   categories?: string[];
 }
 
+export interface VisionSmartQuestionItem {
+  text?: string;
+  Text?: string;
+  options?: string[];
+  Options?: string[];
+  answer?: string;
+  Answer?: string;
+  imageUrl?: string | null;
+  ImageUrl?: string | null;
+}
+
+export interface VisionSmartResponse {
+  message?: string;
+  totalQuestions?: number;
+  totalImages?: number;
+  imageUrls?: Record<string, string>;
+  questions?: VisionSmartQuestionItem[];
+  isTruncated?: boolean;
+  warning?: string | null;
+}
+
 export const examsApi = {
   getAll: (params?: { assignedOnly?: boolean }) =>
     api.get<UserExamItem[]>('/Exams', { params }),
@@ -149,7 +170,7 @@ export const examsApi = {
   ) => api.get(`/Exams/${examId}/available-questions`, { params }),
   reorderQuestions: (examId: number, orderedQuestionIds: number[]) => api.put(`/Exams/${examId}/questions/reorder`, orderedQuestionIds),
   exportExam: (examId: number) => api.get(`/Exams/${examId}/export`, { responseType: 'blob' }),
-  parseVisionSmart: (formData: FormData) => api.post('/Exams/parse-vision-smart', formData, {
+  parseVisionSmart: (formData: FormData) => api.post<VisionSmartResponse>('/Exams/parse-vision-smart', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 300000, // 5 phút — Vision AI tốn thời gian
   }),
@@ -200,6 +221,23 @@ export interface UserExcelImportCommitResponse {
   skippedUsers: UserExcelImportSkippedItem[];
 }
 
+export interface AdminCreatedExamHistoryItem {
+  examId: number;
+  title: string;
+  category: string;
+  level: string;
+  timeLimit?: number | null;
+  totalScore?: number | null;
+  status: string;
+  accessMode: string;
+  createdBy?: string | null;
+  createdByAI: boolean;
+  createdAt?: string | null;
+  approvedAt?: string | null;
+  questionCount: number;
+  attemptCount: number;
+}
+
 export const usersApi = {
   getAll: () => api.get('/Users'),
   getById: (id: number) => api.get(`/Users/${id}`),
@@ -207,6 +245,8 @@ export const usersApi = {
   update: (id: number, data: object) => api.put(`/Users/${id}`, data),
   delete: (id: number) => api.delete(`/Users/${id}`),
   getHistory: (id: number) => api.get(`/Users/${id}/history`),
+  getCreatedExams: (id: number) =>
+    api.get<AdminCreatedExamHistoryItem[]>(`/Users/${id}/created-exams`),
   downloadImportTemplate: () =>
     api.get('/Users/import-template', { responseType: 'blob' }),
   previewExcelImport: (formData: FormData) =>
@@ -366,6 +406,8 @@ export interface AskWrongQuestionAiResponse {
   questionId: number;
   mode: 'hint' | 'explain' | string;
   answer: string;
+  isTruncated?: boolean;
+  finishReason?: string | null;
 }
 
 export interface WrongQuestionsQueryParams {
@@ -443,21 +485,115 @@ export interface TutorRequestPayload {
   questionId?: number;
 }
 
+export interface TutorContinuePayload {
+  messageId: number;
+  expectedRevision?: number;
+}
+
+export type TutorMessageStatus = 'complete' | 'incomplete';
+
 export interface TutorHistoryItem {
   role: 'user' | 'ai';
   text: string;
   sentAt?: string;
+  messageId?: number;
+  status?: TutorMessageStatus | string;
+  reason?: string | null;
+  revision?: number;
+  canContinue?: boolean;
+  continueCount?: number;
+  maxContinueCount?: number;
+}
+
+export interface TutorStreamEventData {
+  type?: 'delta' | 'done' | 'incomplete' | 'error' | string;
+  content?: string;
+  message?: string;
+  fullMessage?: string;
+  status?: TutorMessageStatus | string;
+  reason?: string | null;
+  code?: string;
+  messageId?: number;
+  revision?: number;
+  canContinue?: boolean;
+  continueCount?: number;
+  maxContinueCount?: number;
+  retryAfterSeconds?: number;
+  hasPartial?: boolean;
+  streamToken?: string;
+  imageRestored?: boolean;
+}
+
+export interface TutorStreamResult {
+  outcome: 'complete' | 'incomplete' | 'error';
+  text: string;
+  messageId?: number;
+  revision?: number;
+  status?: TutorMessageStatus | string;
+  reason?: string | null;
+  canContinue?: boolean;
+  continueCount?: number;
+  maxContinueCount?: number;
+  errorCode?: string;
+  errorMessage?: string;
+  retryAfterSeconds?: number;
+  hasPartial?: boolean;
+  streamToken?: string;
+  imageRestored?: boolean;
+}
+
+export interface TutorStreamErrorDetails {
+  retryAfterSeconds?: number;
+  latestRevision?: number;
+  latestStatus?: string;
+  messageId?: number;
+  revision?: number;
+  canContinue?: boolean;
+  hasPartial?: boolean;
+  fullMessage?: string;
+  streamToken?: string;
+  imageRestored?: boolean;
+  timedOut?: boolean;
 }
 
 export class TutorStreamError extends Error {
   status?: number;
   code?: string;
+  retryAfterSeconds?: number;
+  latestRevision?: number;
+  latestStatus?: string;
+  messageId?: number;
+  revision?: number;
+  canContinue?: boolean;
+  hasPartial?: boolean;
+  fullMessage?: string;
+  streamToken?: string;
+  imageRestored?: boolean;
+  timedOut?: boolean;
 
-  constructor(message: string, status?: number, code?: string) {
+  constructor(
+    message: string,
+    status?: number,
+    code?: string,
+    details?: TutorStreamErrorDetails
+  ) {
     super(message);
     this.name = 'TutorStreamError';
     this.status = status;
     this.code = code;
+    if (details) {
+      this.retryAfterSeconds = details.retryAfterSeconds;
+      this.latestRevision = details.latestRevision;
+      this.latestStatus = details.latestStatus;
+      this.messageId = details.messageId;
+      this.revision = details.revision;
+      this.canContinue = details.canContinue;
+      this.hasPartial = details.hasPartial;
+      this.fullMessage = details.fullMessage;
+      this.streamToken = details.streamToken;
+      this.imageRestored = details.imageRestored;
+      this.timedOut = details.timedOut;
+    }
   }
 }
 
@@ -522,6 +658,225 @@ export interface AskChatOptions {
   clientDraftOverrides?: ClientDraftOverrides;
 }
 
+const TUTOR_SSE_CLIENT_TIMEOUT_MS = 135000;
+
+async function executeTutorSseStream(
+  endpoint: string,
+  payload: object,
+  onDelta: (chunk: string, event: TutorStreamEventData) => void,
+  signal?: AbortSignal
+): Promise<TutorStreamResult> {
+  const baseURL = (api.defaults.baseURL || 'http://localhost:5288/api').replace(/\/$/, '');
+  const token = localStorage.getItem('token');
+  const timeoutController = new AbortController();
+  let didClientTimeout = false;
+  const timeoutId = window.setTimeout(() => {
+    didClientTimeout = true;
+    timeoutController.abort();
+  }, TUTOR_SSE_CLIENT_TIMEOUT_MS);
+
+  const onExternalAbort = () => timeoutController.abort();
+  if (signal) {
+    if (signal.aborted) timeoutController.abort();
+    signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  let deltaText = '';
+
+  try {
+    const response = await fetch(`${baseURL}${endpoint}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+      signal: timeoutController.signal,
+    });
+
+    if (response.status === 401) {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      if (window.location.pathname !== '/login') {
+        window.location.href = '/login';
+      }
+      throw new TutorStreamError('Phiên đăng nhập đã hết hạn.', 401, 'UNAUTHORIZED');
+    }
+
+    if (!response.ok) {
+      let serverMsg = '';
+      let serverCode: string | undefined;
+      let retryAfterSeconds: number | undefined;
+      let latestRevision: number | undefined;
+      let latestStatus: string | undefined;
+
+      const retryAfterHeader = response.headers.get('Retry-After');
+      if (retryAfterHeader) {
+        const parsedHeader = Number.parseInt(retryAfterHeader, 10);
+        if (Number.isFinite(parsedHeader) && parsedHeader > 0) {
+          retryAfterSeconds = parsedHeader;
+        }
+      }
+
+      try {
+        const errJson = (await response.json()) as {
+          message?: string;
+          code?: string;
+          retryAfterSeconds?: number;
+          latestRevision?: number;
+          status?: string;
+        };
+        if (typeof errJson?.message === 'string') serverMsg = errJson.message;
+        if (typeof errJson?.code === 'string') serverCode = errJson.code;
+        if (typeof errJson?.retryAfterSeconds === 'number') {
+          retryAfterSeconds = errJson.retryAfterSeconds;
+        }
+        if (typeof errJson?.latestRevision === 'number') {
+          latestRevision = errJson.latestRevision;
+        }
+        if (typeof errJson?.status === 'string') {
+          latestStatus = errJson.status;
+        }
+      } catch {
+        // Bỏ qua nếu response không phải JSON
+      }
+
+      throw new TutorStreamError(
+        serverMsg || `Lỗi máy chủ (${response.status}).`,
+        response.status,
+        serverCode,
+        { retryAfterSeconds, latestRevision, latestStatus }
+      );
+    }
+
+    if (!response.body) {
+      throw new TutorStreamError('Trình duyệt không hỗ trợ đọc luồng phản hồi.');
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let terminalResult: TutorStreamResult | null = null;
+
+    const processSseBlock = (block: string) => {
+      const lines = block.split(/\r?\n/);
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr) continue;
+        try {
+          const evt = JSON.parse(jsonStr) as TutorStreamEventData;
+          if (evt.type === 'delta' && typeof evt.content === 'string') {
+            deltaText += evt.content;
+            onDelta(evt.content, evt);
+          } else if (evt.type === 'done') {
+            const finalText =
+              typeof evt.message === 'string' && evt.message.trim() ? evt.message : deltaText;
+            terminalResult = {
+              outcome: 'complete',
+              text: finalText,
+              messageId: evt.messageId,
+              revision: evt.revision,
+              status: evt.status ?? 'complete',
+              canContinue: false,
+              streamToken: evt.streamToken,
+              imageRestored: evt.imageRestored,
+            };
+          } else if (evt.type === 'incomplete') {
+            const finalText =
+              typeof evt.message === 'string' && evt.message.trim() ? evt.message : deltaText;
+            terminalResult = {
+              outcome: 'incomplete',
+              text: finalText,
+              messageId: evt.messageId,
+              revision: evt.revision,
+              status: evt.status ?? 'incomplete',
+              reason: evt.reason ?? null,
+              canContinue: Boolean(evt.canContinue),
+              continueCount: evt.continueCount,
+              maxContinueCount: evt.maxContinueCount,
+              streamToken: evt.streamToken,
+              imageRestored: evt.imageRestored,
+            };
+          } else if (evt.type === 'error') {
+            const resolvedText =
+              typeof evt.fullMessage === 'string' && evt.fullMessage.trim()
+                ? evt.fullMessage
+                : deltaText;
+            terminalResult = {
+              outcome: 'error',
+              text: resolvedText,
+              messageId: evt.messageId,
+              revision: evt.revision,
+              status: 'incomplete',
+              canContinue: evt.canContinue,
+              errorCode: evt.code,
+              errorMessage: evt.message || 'Dịch vụ Gia sư AI tạm thời gián đoạn.',
+              retryAfterSeconds: evt.retryAfterSeconds,
+              hasPartial: evt.hasPartial ?? resolvedText.trim().length > 0,
+              streamToken: evt.streamToken,
+              imageRestored: evt.imageRestored,
+            };
+          }
+        } catch {
+          // Bỏ qua chunk JSON không hợp lệ
+        }
+      }
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          processSseBlock(buffer);
+        }
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() ?? '';
+
+      for (const block of blocks) {
+        processSseBlock(block);
+      }
+    }
+
+    if (terminalResult) {
+      return terminalResult;
+    }
+
+    return {
+      outcome: 'error',
+      text: deltaText,
+      status: 'incomplete',
+      errorCode: 'STREAM_EOF_UNEXPECTED',
+      errorMessage: 'Kết nối luồng phản hồi bị ngắt trước khi hoàn tất.',
+      hasPartial: deltaText.trim().length > 0,
+    };
+  } catch (err) {
+    if (didClientTimeout && !signal?.aborted) {
+      throw new TutorStreamError(
+        'Gia sư AI phản hồi quá thời gian cho phép. Vui lòng thử lại sau.',
+        504,
+        'UPSTREAM_TIMEOUT',
+        {
+          timedOut: true,
+          fullMessage: deltaText,
+          hasPartial: deltaText.trim().length > 0,
+        }
+      );
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timeoutId);
+    if (signal) {
+      signal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
 export const chatbotApi = {
   chat: (
     message: string,
@@ -560,116 +915,18 @@ export const chatbotApi = {
     ),
   getTutorHistory: () =>
     api.get<{ messages: TutorHistoryItem[] }>('/Chatbot/tutor/history'),
-  streamTutor: async (
+  streamTutor: (
     payload: TutorRequestPayload,
-    onDelta: (chunk: string) => void,
+    onDelta: (chunk: string, event: TutorStreamEventData) => void,
     signal?: AbortSignal
-  ): Promise<string> => {
-    const baseURL = (api.defaults.baseURL || 'http://localhost:5288/api').replace(/\/$/, '');
-    const token = localStorage.getItem('token');
-    const timeoutController = new AbortController();
-    const timeoutId = window.setTimeout(() => timeoutController.abort(), 120000);
-
-    const onExternalAbort = () => timeoutController.abort();
-    if (signal) {
-      if (signal.aborted) timeoutController.abort();
-      signal.addEventListener('abort', onExternalAbort, { once: true });
-    }
-
-    try {
-      const response = await fetch(`${baseURL}/Chatbot/tutor/stream`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(payload),
-        signal: timeoutController.signal,
-      });
-
-      if (response.status === 401) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        if (window.location.pathname !== '/login') {
-          window.location.href = '/login';
-        }
-        throw new TutorStreamError('Phiên đăng nhập đã hết hạn.', 401, 'UNAUTHORIZED');
-      }
-
-      if (!response.ok) {
-        let serverMsg = '';
-        let serverCode: string | undefined;
-        try {
-          const errJson = (await response.json()) as { message?: string; code?: string };
-          if (typeof errJson?.message === 'string') serverMsg = errJson.message;
-          if (typeof errJson?.code === 'string') serverCode = errJson.code;
-        } catch {
-          // Bỏ qua nếu response không phải JSON
-        }
-        throw new TutorStreamError(
-          serverMsg || `Lỗi máy chủ (${response.status}).`,
-          response.status,
-          serverCode
-        );
-      }
-
-      if (!response.body) {
-        throw new TutorStreamError('Trình duyệt không hỗ trợ đọc luồng phản hồi.');
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let buffer = '';
-      let fullText = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const blocks = buffer.split(/\r?\n\r?\n/);
-        buffer = blocks.pop() ?? '';
-
-        for (const block of blocks) {
-          const lines = block.split(/\r?\n/);
-          for (const line of lines) {
-            if (!line.startsWith('data:')) continue;
-            const jsonStr = line.slice(5).trim();
-            if (!jsonStr) continue;
-            try {
-              const evt = JSON.parse(jsonStr) as {
-                type?: string;
-                content?: string;
-                message?: string;
-                code?: string;
-              };
-              if (evt.type === 'delta' && typeof evt.content === 'string') {
-                fullText += evt.content;
-                onDelta(evt.content);
-              } else if (evt.type === 'done' && typeof evt.message === 'string' && evt.message.trim()) {
-                fullText = evt.message;
-              } else if (evt.type === 'error') {
-                throw new TutorStreamError(
-                  evt.message || 'Dịch vụ Gia sư AI tạm thời gián đoạn.',
-                  503,
-                  evt.code
-                );
-              }
-            } catch (parseErr) {
-              if (parseErr instanceof TutorStreamError) throw parseErr;
-            }
-          }
-        }
-      }
-
-      return fullText;
-    } finally {
-      window.clearTimeout(timeoutId);
-      if (signal) {
-        signal.removeEventListener('abort', onExternalAbort);
-      }
-    }
-  },
+  ): Promise<TutorStreamResult> =>
+    executeTutorSseStream('/Chatbot/tutor/stream', payload, onDelta, signal),
+  continueTutorStream: (
+    payload: TutorContinuePayload,
+    onDelta: (chunk: string, event: TutorStreamEventData) => void,
+    signal?: AbortSignal
+  ): Promise<TutorStreamResult> =>
+    executeTutorSseStream('/Chatbot/tutor/continue/stream', payload, onDelta, signal),
   uploadFile: (formData: FormData) =>
     api.post('/Chatbot/upload-file', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },

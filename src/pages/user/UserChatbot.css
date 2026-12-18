@@ -355,11 +355,11 @@
 /* #005 Composer pill & shake */
 .qc-u005-cp {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
-  height: 48px;
-  padding: 0 4px 0 14px;
-  border-radius: 9999px;
+  min-height: 48px;
+  padding: 4px 4px 4px 14px;
+  border-radius: 24px;
   background: var(--color-surface-bg);
   box-shadow: inset 0 0 0 1px var(--color-surface-border);
   transition: background-color 0.2s var(--qc-ease), box-shadow 0.2s var(--qc-ease);
@@ -390,12 +390,21 @@
 
 .qc-u005-in {
   flex: 1;
+  width: 100%;
   min-width: 0;
+  field-sizing: content;
+  height: auto;
+  min-height: 40px;
+  max-height: 120px;
+  padding: 10px 0;
   border: 0;
   background: transparent;
   font: inherit;
   font-size: 13.5px;
+  line-height: 1.45;
   color: var(--color-text-main);
+  resize: none;
+  overflow-y: auto;
   outline: none;
 }
 
