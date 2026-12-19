@@ -11,14 +11,15 @@ import {
   type UserExamItem,
 } from '../../api/services';
 import UserLayout from '../../layouts/UserLayout';
-import { Badge, BreathingHeadline, Toast } from '../../components/ui';
+import { Badge, BreathingHeadline, FailCircleIcon, PassCircleIcon, Toast } from '../../components/ui';
+import { AiAssistantBanner, ExamCard, ExamCardSkeleton } from '../../components/user/available-exams';
+import '../../components/user/available-exams/AvailableExamsSection.css';
 import {
   Clock,
   FileText,
   ChevronLeft,
   ChevronRight,
   CheckCircle2,
-  XCircle,
   AlertCircle,
   RefreshCw,
   Award,
@@ -26,10 +27,7 @@ import {
   Sparkles,
   Play,
   RotateCcw,
-  CalendarClock,
-  HelpCircle,
 } from 'lucide-react';
-import { formatVietnamDateTime } from '../../utils/examTime';
 import './UserDashboard.css';
 
 type Exam = UserExamItem;
@@ -320,6 +318,10 @@ const UserDashboard: React.FC = () => {
     e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`);
   };
 
+  const handleOpenGeneralAiTutor = () => {
+    window.dispatchEvent(new CustomEvent('quizchat:open-tutor'));
+  };
+
   const handleOpenAiWeaknessReview = () => {
     window.dispatchEvent(
       new CustomEvent('quizchat:open-tutor', {
@@ -430,6 +432,13 @@ const UserDashboard: React.FC = () => {
     });
   };
 
+  const handleSelectExamFilter = (nextFilter: ExamQuickFilter) => {
+    setExamFilter(nextFilter);
+    if (carouselRef.current) {
+      carouselRef.current.scrollTo({ left: 0, behavior: 'auto' });
+    }
+  };
+
   const renderExamCard = (exam: Exam, key: string, slideIndex: number, totalSlides: number) => {
     const attempt = attemptByExamId.get(exam.examId);
     const resolvedStatus = exam.attemptStatus ?? attempt?.status ?? null;
@@ -451,177 +460,25 @@ const UserDashboard: React.FC = () => {
         : 0;
     const scoreStyle = getAttemptScoreStyle(pct, passed);
 
-    const iconBoxClass = isCompleted
-      ? passed === false
-        ? 'bg-red-50 text-red-600'
-        : 'bg-emerald-50 text-emerald-700'
-      : isInProgress
-        ? 'bg-amber-50 text-amber-700'
-        : isAssignedExam && availability === 'Overdue'
-          ? 'bg-red-50 text-red-600'
-          : 'bg-primary-light text-primary';
-
     return (
-      <article
+      <ExamCard
         key={key}
-        role="group"
-        aria-roledescription="slide"
-        aria-label={`${slideIndex + 1} / ${totalSlides}: ${exam.title}`}
-        style={
-          morphingExamId === exam.examId
-            ? { viewTransitionName: 'exam-card-morph' }
-            : undefined
-        }
-        className="w-[272px] sm:w-[288px] lg:w-[296px] shrink-0 snap-start bg-surface-card border border-surface-border rounded-[14px] p-5 flex flex-col gap-3 hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md transition-all"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${iconBoxClass}`}>
-            <FileText size={20} aria-hidden="true" />
-          </div>
-          {isCompleted ? (
-            passed === true ? (
-              <Badge status="Passed" icon={<CheckCircle2 size={11} />} />
-            ) : passed === false ? (
-              <Badge status="Failed" icon={<XCircle size={11} />} />
-            ) : (
-              <Badge status={statusBadge} dot />
-            )
-          ) : isInProgress ? (
-            <Badge status="In_Progress" dot>
-              Đang làm bài
-            </Badge>
-          ) : isAssignedExam && (availability === 'Upcoming' || availability === 'Overdue') ? (
-            <Badge status={availability as 'Upcoming' | 'Overdue'} dot />
-          ) : (
-            <Badge status="NotStarted" />
-          )}
-        </div>
-
-        <div className="flex-1 flex flex-col">
-          <div className="flex flex-wrap items-center gap-1.5 mb-2">
-            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-surface-muted text-slate-600 text-[11px] font-semibold truncate max-w-[160px]">
-              {exam.category || 'Chung'}
-            </span>
-            {isAssignedExam && <Badge status="Assigned" />}
-          </div>
-
-          <h3 className="text-sm font-bold text-slate-900 leading-snug line-clamp-2 min-h-[2.5rem]">
-            {exam.title}
-          </h3>
-
-          {isCompleted && attempt ? (
-            <div className="mt-3 pt-1">
-              <div className="flex items-center justify-between text-xs font-bold mb-1">
-                <span className={scoreStyle.text}>
-                  Điểm gần nhất: {attempt.score}/{attempt.maxScore}
-                </span>
-                <span className={`tabular-nums ${scoreStyle.text}`}>{scorePct}%</span>
-              </div>
-              <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-500 ${scoreStyle.bar}`}
-                  style={{ width: scorePct > 0 ? `${Math.max(scorePct, 4)}%` : '0%' }}
-                />
-              </div>
-            </div>
-          ) : exam.description ? (
-            <p className="mt-2 text-xs text-slate-500 line-clamp-2 leading-relaxed min-h-[2.25rem]">
-              {exam.description}
-            </p>
-          ) : (
-            <p className="mt-2 text-xs text-slate-400 leading-relaxed min-h-[2.25rem]">
-              {isInProgress
-                ? 'Bạn đang làm dở bài thi này, nhấn tiếp tục để hoàn thành.'
-                : 'Nhấn bắt đầu để xem hướng dẫn chi tiết và làm bài.'}
-            </p>
-          )}
-
-          <div className="mt-auto pt-3 border-t border-slate-100 flex flex-col gap-1.5 text-xs text-slate-600">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
-              <span className="inline-flex items-center gap-1">
-                <Clock size={12} className="shrink-0 text-slate-500" aria-hidden="true" />
-                <span>{exam.timeLimit} phút</span>
-              </span>
-              {exam.level && (
-                <>
-                  <span className="text-slate-300" aria-hidden="true">
-                    ·
-                  </span>
-                  <span>{exam.level}</span>
-                </>
-              )}
-              {typeof exam.questionCount === 'number' && exam.questionCount > 0 && (
-                <>
-                  <span className="text-slate-300" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <HelpCircle size={11} className="shrink-0 text-slate-400" aria-hidden="true" />
-                    <span>{exam.questionCount} câu</span>
-                  </span>
-                </>
-              )}
-            </div>
-
-            {isAssignedExam && !isCompleted && !isInProgress && (exam.dueAt || exam.openAt) && (
-              <div className="flex items-center gap-1.5 text-[11px]">
-                <CalendarClock size={12} className="shrink-0 text-slate-500" aria-hidden="true" />
-                {availability === 'Upcoming' && exam.openAt ? (
-                  <span className="text-blue-700 font-semibold truncate">
-                    Mở đề: {formatVietnamDateTime(exam.openAt)}
-                  </span>
-                ) : (
-                  <span
-                    className={`truncate ${
-                      availability === 'Overdue' ? 'text-red-600 font-semibold' : 'text-slate-600'
-                    }`}
-                  >
-                    Hạn nộp: {exam.dueAt ? formatVietnamDateTime(exam.dueAt) : 'Không giới hạn'}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 mt-1">
-          <button
-            type="button"
-            onClick={() => handleStart(exam)}
-            className={`qc-dash-card-btn exam-carousel-action flex-1 min-h-10 px-3 py-2 text-xs sm:text-sm font-semibold rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-60 ${
-              isCompleted
-                ? 'bg-white border border-surface-border text-slate-800 hover:border-primary/40 hover:bg-primary-light/50 hover:text-primary-dark shadow-sm'
-                : isInProgress
-                  ? 'bg-amber-600 hover:bg-amber-700 text-white shadow-sm'
-                  : availability === 'Overdue'
-                    ? 'bg-red-50 hover:bg-red-100 text-red-700 border border-red-200'
-                    : 'bg-[#15803d] hover:bg-[#166534] text-white shadow-sm'
-            }`}
-          >
-            {isCompleted
-              ? 'Xem kết quả'
-              : isInProgress
-                ? 'Tiếp tục'
-                : availability === 'Upcoming'
-                  ? 'Xem lịch mở'
-                  : availability === 'Overdue'
-                    ? 'Quá hạn'
-                    : 'Bắt đầu làm bài'}
-          </button>
-
-          {isCompleted && attempt && passed === false && (
-            <button
-              type="button"
-              onClick={() => handleAskAiForAttempt(exam.title, attempt)}
-              title="Nhờ Gia sư AI phân tích bài thi này"
-              className="qc-dash-card-btn min-h-10 px-3 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
-            >
-              <Sparkles size={13} aria-hidden="true" />
-              <span>Hỏi AI</span>
-            </button>
-          )}
-        </div>
-      </article>
+        exam={exam}
+        attempt={attempt}
+        isCompleted={isCompleted}
+        isInProgress={isInProgress}
+        passed={passed}
+        statusBadge={statusBadge}
+        availability={availability}
+        isAssignedExam={isAssignedExam}
+        scorePct={scorePct}
+        scoreStyle={scoreStyle}
+        slideIndex={slideIndex}
+        totalSlides={totalSlides}
+        isMorphing={morphingExamId === exam.examId}
+        onStart={handleStart}
+        onAskAi={attempt ? (title) => handleAskAiForAttempt(title, attempt) : undefined}
+      />
     );
   };
 
@@ -647,7 +504,7 @@ const UserDashboard: React.FC = () => {
 
   return (
     <UserLayout>
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-6 pb-16 sm:pb-0">
         {toast && (
           <div className="fixed top-4 right-4 z-50 w-[calc(100vw-2rem)] sm:w-96">
             <Toast
@@ -880,78 +737,141 @@ const UserDashboard: React.FC = () => {
           </div>
         </section>
 
-        {/* Exams carousel */}
+        {/* Available Exams Carousel */}
         <section
           aria-roledescription="carousel"
-          aria-label="Đề thi sẵn có"
+          aria-label="Đề thi có sẵn"
           className="flex flex-col gap-3.5"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-              <h2 className="text-lg font-bold text-slate-900">Đề thi sẵn có</h2>
-              {!loading && exams.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Lọc nhanh đề thi">
-                  {(
-                    [
-                      { key: 'all', label: `Tất cả (${exams.length})` },
-                      { key: 'not_started', label: `Chưa làm (${notStartedExamsCount})` },
-                      { key: 'needs_review', label: `Cần cải thiện (${needsReviewExamsCount})` },
-                    ] as const
-                  ).map((chip) => (
-                    <button
-                      key={chip.key}
-                      type="button"
-                      onClick={() => setExamFilter(chip.key)}
-                      aria-pressed={examFilter === chip.key}
-                      className={`qc-dash-chip px-2.5 py-1 rounded-full text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
-                        examFilter === chip.key
-                          ? 'bg-primary text-white shadow-sm shadow-primary/25'
-                          : 'bg-surface-muted text-slate-600 hover:bg-primary-light/70 hover:text-primary-dark'
-                      }`}
-                    >
-                      {chip.label}
-                    </button>
-                  ))}
+          {/* Compact Elevated Section Header */}
+          <div className="qc-av-header px-4 py-3 sm:px-5 sm:py-3.5 flex flex-col gap-2.5">
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg sm:text-[21px] font-extrabold text-[#172033] tracking-[-0.02em] leading-tight">
+                    Đề thi có sẵn
+                  </h2>
+                  {!loading && !loadError && (
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white/95 border border-emerald-200/80 text-[11.5px] font-bold text-primary-dark tabular-nums shadow-[0_1px_2px_rgba(27,143,61,0.08)]">
+                      {exams.length} đề thi
+                    </span>
+                  )}
                 </div>
-              )}
-            </div>
+                <p className="text-xs sm:text-[13px] text-slate-600 mt-0.5 leading-snug">
+                  Chọn đề để luyện tập ngay, theo dõi điểm số chi tiết hoặc ôn lại các môn cần cải thiện.
+                </p>
+              </div>
 
-            <div className="flex items-center gap-2 ml-auto">
               <button
                 type="button"
                 onClick={() => navigate('/user/exams')}
-                className="flex items-center gap-1 text-sm text-primary font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-lg px-2 py-1"
+                className="qc-av-btn ml-auto inline-flex items-center gap-1 text-xs sm:text-[13px] text-primary-dark font-semibold bg-white/90 hover:bg-white border border-emerald-200/75 hover:border-primary/40 shadow-[0_1px_2px_rgba(15,23,42,0.04)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/45 rounded-xl px-3 py-1.5 shrink-0"
               >
-                Xem tất cả <ChevronRight size={15} aria-hidden="true" />
+                <span>Xem tất cả</span>
+                <ChevronRight size={14} aria-hidden="true" />
               </button>
             </div>
+
+            {/* Filter Pill Tabs */}
+            {!loading && exams.length > 0 && (
+              <div
+                className="relative z-10 flex flex-wrap items-center gap-2"
+                role="group"
+                aria-label="Lọc nhanh đề thi"
+              >
+                {(
+                  [
+                    { key: 'all', label: 'Tất cả', count: exams.length },
+                    { key: 'not_started', label: 'Chưa làm', count: notStartedExamsCount },
+                    { key: 'needs_review', label: 'Cần cải thiện', count: needsReviewExamsCount },
+                  ] as const
+                ).map((tab) => {
+                  const isActive = examFilter === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => handleSelectExamFilter(tab.key)}
+                      aria-pressed={isActive}
+                      className={`qc-av-filter-tab inline-flex items-center gap-1.5 min-h-[34px] px-3.5 py-1 rounded-full text-xs font-semibold border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/45 focus-visible:ring-offset-1 ${
+                        isActive
+                          ? 'bg-primary text-white border-primary shadow-sm shadow-primary/25'
+                          : 'bg-white/90 text-slate-600 border-slate-200/90 hover:border-primary/40 hover:text-primary-dark hover:bg-white'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span
+                        className={`inline-flex items-center justify-center min-w-[20px] h-[18px] px-1.5 rounded-full text-[11px] font-bold tabular-nums ${
+                          isActive
+                            ? 'bg-white/20 text-white'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
+          {/* Section Content States: Loading / Error / Empty / Carousel */}
           {loading ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {[1, 2, 3, 4].map((i) => (
-                <div key={i} className="h-48 rounded-xl bg-slate-200/70 animate-pulse" />
-              ))}
+            <ExamCardSkeleton count={3} />
+          ) : loadError && exams.length === 0 ? (
+            <div
+              role="alert"
+              className="bg-surface-card border border-red-200/80 rounded-[18px] py-10 px-5 text-center flex flex-col items-center gap-2.5 shadow-sm"
+            >
+              <div className="w-11 h-11 rounded-xl bg-red-50 text-red-600 flex items-center justify-center">
+                <AlertCircle size={22} aria-hidden="true" />
+              </div>
+              <p className="text-sm sm:text-base font-bold text-[#172033]">
+                Không thể tải danh sách đề thi
+              </p>
+              <p className="text-xs sm:text-sm text-slate-500 max-w-sm">
+                {loadError}
+              </p>
+              <button
+                type="button"
+                onClick={handleRetry}
+                className="qc-av-btn mt-1 inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs sm:text-[13px] font-bold shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/45"
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+                <span>Thử lại</span>
+              </button>
             </div>
           ) : exams.length === 0 ? (
-            <div className="bg-surface-card border border-dashed border-surface-border rounded-2xl py-12 px-4 text-center">
-              <FileText size={32} className="mx-auto text-slate-400 mb-2.5" aria-hidden="true" />
-              <p className="text-sm font-semibold text-slate-700">Hiện chưa có đề thi nào sẵn có.</p>
-              <p className="text-xs text-slate-500 mt-1">Vui lòng quay lại sau khi quản trị viên đăng đề thi mới.</p>
+            <div className="bg-surface-card border border-dashed border-surface-border rounded-[18px] py-10 px-5 text-center flex flex-col items-center gap-2">
+              <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center mb-0.5">
+                <FileText size={22} aria-hidden="true" />
+              </div>
+              <p className="text-sm sm:text-base font-bold text-[#172033]">Hiện chưa có đề thi nào có sẵn</p>
+              <p className="text-xs sm:text-sm text-slate-500 max-w-sm">
+                Vui lòng quay lại sau khi quản trị viên đăng đề thi mới cho bạn.
+              </p>
             </div>
           ) : filteredExams.length === 0 ? (
-            <div className="bg-surface-card border border-dashed border-surface-border rounded-2xl py-10 px-4 text-center flex flex-col items-center gap-2.5">
-              <CheckCircle2 size={30} className="text-primary/70" aria-hidden="true" />
-              <p className="text-sm font-semibold text-slate-700">
+            <div className="bg-surface-card border border-dashed border-surface-border rounded-[18px] py-9 px-5 text-center flex flex-col items-center gap-2">
+              <div className="w-11 h-11 rounded-xl bg-primary-light text-primary flex items-center justify-center">
+                <CheckCircle2 size={22} aria-hidden="true" />
+              </div>
+              <p className="text-sm sm:text-base font-bold text-[#172033]">
                 {examFilter === 'not_started'
                   ? 'Bạn đã thử toàn bộ các đề thi hiện có!'
-                  : 'Tuyệt vời! Bạn không có đề nào dưới 50%.'}
+                  : 'Tuyệt vời! Bạn không có đề nào cần cải thiện dưới 50%.'}
+              </p>
+              <p className="text-xs sm:text-sm text-slate-500 max-w-md">
+                {examFilter === 'not_started'
+                  ? 'Bạn có thể xem lại kết quả hoặc luyện tập thêm ở danh sách tất cả đề thi.'
+                  : 'Tiếp tục duy trì phong độ hoặc chuyển sang tab Tất cả để luyện thêm.'}
               </p>
               <div className="flex flex-wrap justify-center gap-2 mt-1">
                 <button
                   type="button"
-                  onClick={() => setExamFilter('all')}
-                  className="qc-dash-chip px-3.5 py-1.5 rounded-xl bg-primary-light text-primary-dark text-xs font-bold hover:bg-primary-light/80"
+                  onClick={() => handleSelectExamFilter('all')}
+                  className="qc-av-btn min-h-[38px] px-4 py-1.5 rounded-xl bg-primary-light text-primary-dark text-xs sm:text-[13px] font-bold hover:bg-primary-light/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/45"
                 >
                   Xem tất cả đề thi
                 </button>
@@ -959,7 +879,7 @@ const UserDashboard: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => navigate('/user/wrong-questions')}
-                    className="qc-dash-chip px-3.5 py-1.5 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-dark"
+                    className="qc-av-btn min-h-[38px] px-4 py-1.5 rounded-xl bg-primary text-white text-xs sm:text-[13px] font-bold hover:bg-primary-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/45"
                   >
                     Ôn tập {unmasteredWrongCount} câu sai
                   </button>
@@ -968,47 +888,57 @@ const UserDashboard: React.FC = () => {
             </div>
           ) : (
             <div
-              className="qc-dash-carousel-wrap"
-              data-fade-left={scrollEdges.left ? 'true' : 'false'}
-              data-fade-right={scrollEdges.right ? 'true' : 'false'}
+              className={`qc-av-carousel-shell ${scrollEdges.left || scrollEdges.right ? 'has-nav' : ''}`}
             >
               {(scrollEdges.left || scrollEdges.right) && (
-                <div className="qc-dash-carousel-controls pointer-events-none absolute inset-y-0 left-1 right-1 sm:-left-3.5 sm:-right-3.5 z-20 flex items-center justify-between pb-2">
-                  <button
-                    ref={prevBtnRef}
-                    type="button"
-                    disabled={!scrollEdges.left}
-                    onClick={() => scrollCarousel('prev')}
-                    aria-label="Xem các đề trước"
-                    className="qc-dash-carousel-nav pointer-events-auto w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-slate-800/75 hover:bg-slate-900/90 text-white border border-white/25 shadow-lg backdrop-blur-sm flex items-center justify-center disabled:opacity-30 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
-                  >
-                    <ChevronLeft size={18} aria-hidden="true" />
-                  </button>
-                  <button
-                    ref={nextBtnRef}
-                    type="button"
-                    disabled={!scrollEdges.right}
-                    onClick={() => scrollCarousel('next')}
-                    aria-label="Xem các đề tiếp theo"
-                    className="qc-dash-carousel-nav pointer-events-auto w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-slate-800/75 hover:bg-slate-900/90 text-white border border-white/25 shadow-lg backdrop-blur-sm flex items-center justify-center disabled:opacity-30 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
-                  >
-                    <ChevronRight size={18} aria-hidden="true" />
-                  </button>
-                </div>
+                <button
+                  ref={prevBtnRef}
+                  type="button"
+                  disabled={!scrollEdges.left}
+                  onClick={() => scrollCarousel('prev')}
+                  aria-label="Xem các đề trước"
+                  className="qc-av-nav-btn qc-av-nav-prev w-[34px] h-[34px] sm:w-9 sm:h-9 rounded-full bg-surface-card border border-slate-200/90 text-slate-700 flex items-center justify-center shrink-0 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/45 focus-visible:ring-offset-1"
+                >
+                  <ChevronLeft size={17} aria-hidden="true" />
+                </button>
               )}
 
               <div
-                ref={carouselRef}
-                role="group"
-                aria-label="Danh sách đề thi"
-                onScroll={syncCarouselEdges}
-                className="qc-dash-carousel flex items-stretch gap-4 overflow-x-auto snap-x snap-mandatory pb-2"
+                className="qc-av-carousel-wrap"
+                data-fade-left={scrollEdges.left ? 'true' : 'false'}
+                data-fade-right={scrollEdges.right ? 'true' : 'false'}
               >
-                {filteredExams.map((exam, idx) =>
-                  renderExamCard(exam, `exam-${exam.examId}`, idx, filteredExams.length)
-                )}
+                <div
+                  ref={carouselRef}
+                  role="group"
+                  aria-label="Danh sách đề thi có sẵn"
+                  onScroll={syncCarouselEdges}
+                  className="qc-av-carousel-track"
+                >
+                  {filteredExams.map((exam, idx) =>
+                    renderExamCard(exam, `exam-${exam.examId}`, idx, filteredExams.length)
+                  )}
+                </div>
               </div>
+
+              {(scrollEdges.left || scrollEdges.right) && (
+                <button
+                  ref={nextBtnRef}
+                  type="button"
+                  disabled={!scrollEdges.right}
+                  onClick={() => scrollCarousel('next')}
+                  aria-label="Xem các đề tiếp theo"
+                  className="qc-av-nav-btn qc-av-nav-next w-[34px] h-[34px] sm:w-9 sm:h-9 rounded-full bg-surface-card border border-slate-200/90 text-slate-700 flex items-center justify-center shrink-0 disabled:opacity-35 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/45 focus-visible:ring-offset-1"
+                >
+                  <ChevronRight size={17} aria-hidden="true" />
+                </button>
+              )}
             </div>
+          )}
+
+          {/* AI Assistant Banner */}
+          {!loading && !loadError && (
+            <AiAssistantBanner onStartChat={handleOpenGeneralAiTutor} />
           )}
         </section>
 
@@ -1067,9 +997,9 @@ const UserDashboard: React.FC = () => {
                         {!isCompleted || passed === null ? (
                           <Clock size={17} aria-hidden="true" />
                         ) : passed ? (
-                          <CheckCircle2 size={17} aria-hidden="true" />
+                          <PassCircleIcon size={22} />
                         ) : (
-                          <XCircle size={17} aria-hidden="true" />
+                          <FailCircleIcon size={22} />
                         )}
                       </div>
 

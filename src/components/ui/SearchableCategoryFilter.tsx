@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { Check, ChevronDown, X } from 'lucide-react';
+import { SearchMagnifierIcon } from './SearchMagnifierIcon';
 
 const normalizeSearchText = (value: string) =>
   value
@@ -143,10 +144,9 @@ export const SearchableCategoryFilter: React.FC<SearchableCategoryFilterProps> =
               <label htmlFor={searchInputId} className="sr-only">
                 {placeholder}
               </label>
-              <Search
-                size={14}
-                aria-hidden="true"
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+              <SearchMagnifierIcon
+                size={16}
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
               />
               <input
                 ref={searchInputRef}
@@ -185,7 +185,7 @@ export const SearchableCategoryFilter: React.FC<SearchableCategoryFilterProps> =
                     if (target) handleSelect(target.value);
                   }
                 }}
-                className="w-full h-9 pl-8 pr-8 rounded-xl border border-surface-border bg-surface-bg text-xs text-slate-900 placeholder:text-slate-400 focus:bg-surface-card focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                className="w-full h-9 pl-9 pr-8 rounded-xl border border-surface-border bg-surface-bg text-xs text-slate-900 placeholder:text-slate-400 focus:bg-surface-card focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
               />
               {query && (
                 <button

@@ -380,12 +380,25 @@
   animation: typing 1.4s infinite ease-in-out both;
 }
 
-.typing-dots span:nth-child(1) { animation-delay: -0.32s; }
-.typing-dots span:nth-child(2) { animation-delay: -0.16s; }
+.typing-dots span:nth-child(1) {
+  animation-delay: -0.32s;
+}
+
+.typing-dots span:nth-child(2) {
+  animation-delay: -0.16s;
+}
 
 @keyframes typing {
-  0%, 80%, 100% { transform: scale(0); }
-  40% { transform: scale(1); }
+
+  0%,
+  80%,
+  100% {
+    transform: scale(0);
+  }
+
+  40% {
+    transform: scale(1);
+  }
 }
 
 /* === Drag & Drop Overlay === */
@@ -445,13 +458,25 @@
 }
 
 @keyframes dropOverlayIn {
-  from { opacity: 0; transform: scale(0.97); }
-  to { opacity: 1; transform: scale(1); }
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 @keyframes dropIconBounce {
-  from { transform: translateY(0); }
-  to { transform: translateY(-6px); }
+  from {
+    transform: translateY(0);
+  }
+
+  to {
+    transform: translateY(-6px);
+  }
 }
 
 .highlight-ring {
@@ -459,9 +484,17 @@
 }
 
 @keyframes pulse-ring {
-  0% { box-shadow: 0 0 0 0 rgba(26, 122, 74, 0.4); }
-  50% { box-shadow: 0 0 0 10px rgba(26, 122, 74, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(26, 122, 74, 0); }
+  0% {
+    box-shadow: 0 0 0 0 rgba(26, 122, 74, 0.4);
+  }
+
+  50% {
+    box-shadow: 0 0 0 10px rgba(26, 122, 74, 0);
+  }
+
+  100% {
+    box-shadow: 0 0 0 0 rgba(26, 122, 74, 0);
+  }
 }
 
 /* === File Upload Button === */
@@ -548,8 +581,15 @@
 }
 
 @keyframes slideInChip {
-  0% { opacity: 0; transform: translateY(6px) scale(0.95); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.95);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 /* === AI Fill Summary, Inventory Summary & 1-Click Action Chips === */
@@ -691,6 +731,7 @@
 
 /* === Responsive Breakpoints === */
 @media (max-width: 1024px) {
+
   .chatbot-container,
   .chatbot-container.draft-expanded {
     flex-direction: column;
@@ -715,6 +756,7 @@
 }
 
 @media (max-width: 640px) {
+
   .chat-header-custom,
   .draft-header-custom {
     padding: 12px 16px;

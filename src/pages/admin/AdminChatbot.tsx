@@ -31,7 +31,6 @@ import {
   ExternalLink,
   Loader2,
   Plus,
-  Search,
   Check,
   Maximize2,
   Minimize2,
@@ -60,6 +59,8 @@ import {
   MarkdownRenderer,
   Modal,
   QuestionContentRenderer,
+  RefreshCircleIcon,
+  SearchMagnifierIcon,
   Toast,
 } from '../../components/ui';
 import ExamAssignmentsModal from '../../components/admin/ExamAssignmentsModal';
@@ -337,8 +338,8 @@ const buildDraftFromResponse = (data: unknown) => {
   const draftUnchanged = Boolean(responseLike.draftUnchanged);
   const hasDraft = Boolean(
     operationSucceeded &&
-      !draftUnchanged &&
-      (responseLike.hasDraft || parsed.intent === 'create_exam' || questions)
+    !draftUnchanged &&
+    (responseLike.hasDraft || parsed.intent === 'create_exam' || questions)
   );
 
   return {
@@ -524,7 +525,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
           setLevelMix(prev => (prev.category ? prev : { ...prev, category: cats[0] }));
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => { active = false; };
   }, []);
 
@@ -554,7 +555,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
   const [publishAccessMode, setPublishAccessMode] = useState<'Public' | 'Assigned'>('Assigned');
   const [assignTarget, setAssignTarget] = useState<AdminExamItem | null>(null);
   const [highlightDraft, setHighlightDraft] = useState(false);
-  const [toast, setToast] = useState<{message: string, type: 'success' | 'error' | 'warning' | 'info'} | null>(null);
+  const [toast, setToast] = useState<{ message: string, type: 'success' | 'error' | 'warning' | 'info' } | null>(null);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [draftExpanded, setDraftExpanded] = useState(false);
   const [draftViewMode, setDraftViewMode] = useState<'detailed' | 'compact'>('detailed');
@@ -645,14 +646,14 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
     setDraftExam(prev =>
       prev
         ? {
-            ...prev,
-            title: nextTitle,
-            description: settingsForm.description.trim() || undefined,
-            category: nextCategory,
-            level: settingsForm.level || 'Trung cấp',
-            timeLimit: nextTime,
-            totalScore: FIXED_TOTAL_SCORE,
-          }
+          ...prev,
+          title: nextTitle,
+          description: settingsForm.description.trim() || undefined,
+          category: nextCategory,
+          level: settingsForm.level || 'Trung cấp',
+          timeLimit: nextTime,
+          totalScore: FIXED_TOTAL_SCORE,
+        }
         : null
     );
     setShowSettingsModal(false);
@@ -1069,12 +1070,12 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
         dbExamId: dbExamId ?? undefined,
         clientDraftOverrides: draftExam
           ? {
-              title: draftExam.title,
-              description: draftExam.description,
-              category: draftExam.category,
-              level: draftExam.level,
-              timeLimit: draftExam.timeLimit,
-            }
+            title: draftExam.title,
+            description: draftExam.description,
+            category: draftExam.category,
+            level: draftExam.level,
+            timeLimit: draftExam.timeLimit,
+          }
           : undefined,
       };
 
@@ -1176,12 +1177,12 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
           conflictData.suggestedActions && conflictData.suggestedActions.length > 0
             ? conflictData.suggestedActions
             : [
-                {
-                  label: 'Đồng bộ bản thảo mới nhất',
-                  actionType: 'sync_draft',
-                  variant: 'primary',
-                },
-              ];
+              {
+                label: 'Đồng bộ bản thảo mới nhất',
+                actionType: 'sync_draft',
+                variant: 'primary',
+              },
+            ];
 
         setMessages(prev => [
           ...prev,
@@ -1324,12 +1325,12 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
         setDraftExam(prev =>
           prev
             ? {
-                ...prev,
-                status: 'Draft',
-                totalScore: FIXED_TOTAL_SCORE,
-                fromFileImport: false,
-                questions: applyCommittedQuestionIds(prev.questions, committedIds),
-              }
+              ...prev,
+              status: 'Draft',
+              totalScore: FIXED_TOTAL_SCORE,
+              fromFileImport: false,
+              questions: applyCommittedQuestionIds(prev.questions, committedIds),
+            }
             : null
         );
         showToast(`Đã cập nhật bản nháp "${stripCreatedByAI(draftExam.title)}" (#${dbExamId}).`, 'success');
@@ -1341,14 +1342,14 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
         setDraftExam(prev =>
           prev
             ? {
-                ...prev,
-                examId: newDbId,
-                dbExamId: newDbId,
-                status: 'Draft',
-                totalScore: FIXED_TOTAL_SCORE,
-                fromFileImport: false,
-                questions: applyCommittedQuestionIds(prev.questions, committedIds),
-              }
+              ...prev,
+              examId: newDbId,
+              dbExamId: newDbId,
+              status: 'Draft',
+              totalScore: FIXED_TOTAL_SCORE,
+              fromFileImport: false,
+              questions: applyCommittedQuestionIds(prev.questions, committedIds),
+            }
             : null
         );
         showToast(`Đề thi nháp "${stripCreatedByAI(draftExam.title)}" đã được lưu (Mã: #${newDbId}).`, 'success');
@@ -1388,10 +1389,10 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
         setDraftExam(prev =>
           prev
             ? {
-                ...prev,
-                fromFileImport: false,
-                questions: applyCommittedQuestionIds(prev.questions, committedIds),
-              }
+              ...prev,
+              fromFileImport: false,
+              questions: applyCommittedQuestionIds(prev.questions, committedIds),
+            }
             : null
         );
       } else {
@@ -1402,14 +1403,14 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
         setDraftExam(prev =>
           prev
             ? {
-                ...prev,
-                examId: activeExamId!,
-                dbExamId: activeExamId!,
-                status: 'Draft',
-                totalScore: FIXED_TOTAL_SCORE,
-                fromFileImport: false,
-                questions: applyCommittedQuestionIds(prev.questions, committedIds),
-              }
+              ...prev,
+              examId: activeExamId!,
+              dbExamId: activeExamId!,
+              status: 'Draft',
+              totalScore: FIXED_TOTAL_SCORE,
+              fromFileImport: false,
+              questions: applyCommittedQuestionIds(prev.questions, committedIds),
+            }
             : null
         );
       }
@@ -1616,9 +1617,8 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
   return (
     <AdminLayout>
       <div
-        className={`chatbot-container ${isEmbed ? 'h-full m-0' : ''} ${
-          draftExpanded ? 'draft-expanded' : ''
-        }`}
+        className={`chatbot-container ${isEmbed ? 'h-full m-0' : ''} ${draftExpanded ? 'draft-expanded' : ''
+          }`}
       >
         {/* Main Chat Section */}
         <div
@@ -1713,9 +1713,8 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                 <div className="flex flex-col gap-2 min-w-0">
                   <div
                     role={msg.isError ? 'alert' : undefined}
-                    className={`bubble flex flex-col gap-2 ${
-                      msg.isError ? '!bg-red-50 !border-red-200 !text-red-900' : ''
-                    }`}
+                    className={`bubble flex flex-col gap-2 ${msg.isError ? '!bg-red-50 !border-red-200 !text-red-900' : ''
+                      }`}
                   >
                     {msg.attachedFileName && (
                       <div className="flex items-center gap-2 px-3 py-2 bg-black/10 rounded-lg border border-black/5 w-fit max-w-full">
@@ -1988,11 +1987,10 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                   <span className="text-xs font-bold text-primary-dark uppercase tracking-wider">
                     Tạo đề theo phân bổ độ khó ({MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT} câu)
                   </span>
-                  <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                    levelMixTotal >= MIN_QUESTION_COUNT && levelMixTotal <= MAX_QUESTION_COUNT
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-red-100 text-red-700'
-                  }`}>
+                  <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${levelMixTotal >= MIN_QUESTION_COUNT && levelMixTotal <= MAX_QUESTION_COUNT
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-red-100 text-red-700'
+                    }`}>
                     Tổng: {levelMixTotal} câu
                   </span>
                 </div>
@@ -2160,22 +2158,20 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                 <h3 className="truncate">Bản thảo đề thi</h3>
                 {draftExam && (
                   <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
-                      draftExam.status === 'Published'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-primary-light text-primary-dark'
-                    }`}
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${draftExam.status === 'Published'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-primary-light text-primary-dark'
+                      }`}
                   >
                     {draftExam.status === 'Published' ? 'ĐÃ ĐĂNG' : 'NHÁP'}
                   </span>
                 )}
                 {draftExam?.status === 'Published' && draftExam.accessMode && (
                   <span
-                    className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
-                      draftExam.accessMode === 'Assigned'
-                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                        : 'bg-blue-50 text-blue-700 border-blue-200'
-                    }`}
+                    className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${draftExam.accessMode === 'Assigned'
+                      ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                      : 'bg-blue-50 text-blue-700 border-blue-200'
+                      }`}
                   >
                     {draftExam.accessMode === 'Assigned' ? (
                       <Lock size={10} aria-hidden="true" />
@@ -2262,10 +2258,9 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                   <label htmlFor={draftSearchId} className="sr-only">
                     Tìm câu hỏi trong bản thảo
                   </label>
-                  <Search
-                    size={14}
-                    aria-hidden="true"
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                  <SearchMagnifierIcon
+                    size={16}
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                   />
                   <input
                     id={draftSearchId}
@@ -2276,7 +2271,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                       setDraftPage(1);
                     }}
                     placeholder="Tìm #số câu, nội dung..."
-                    className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-surface-border bg-surface-bg text-xs text-slate-900 placeholder:text-slate-400 focus:bg-surface-card focus:outline-none focus:border-primary"
+                    className="w-full pl-9 pr-7 py-1.5 rounded-xl border border-surface-border bg-surface-bg text-xs text-slate-900 placeholder:text-slate-400 focus:bg-surface-card focus:outline-none focus:border-primary"
                   />
                   {draftSearch.length > 0 && (
                     <button
@@ -2298,11 +2293,10 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                   aria-expanded={showJumpGrid}
                   onClick={() => setShowJumpGrid((v) => !v)}
                   title="Mở mục lục nhảy nhanh tới bất kỳ câu số nào"
-                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl border text-xs font-bold transition-colors shrink-0 ${
-                    showJumpGrid
-                      ? 'bg-primary text-white border-primary'
-                      : 'bg-surface-bg text-slate-700 border-surface-border hover:bg-slate-100'
-                  }`}
+                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl border text-xs font-bold transition-colors shrink-0 ${showJumpGrid
+                    ? 'bg-primary text-white border-primary'
+                    : 'bg-surface-bg text-slate-700 border-surface-border hover:bg-slate-100'
+                    }`}
                 >
                   <Grid2X2 size={13} aria-hidden="true" />
                   <span>Mục lục</span>
@@ -2358,11 +2352,10 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                         if (lvl.id === 'All') setDraftTagFilter('all');
                         setDraftPage(1);
                       }}
-                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors ${
-                        active || (lvl.id !== 'All' && draftLevelFilter === lvl.id)
-                          ? 'bg-primary text-white border-primary'
-                          : 'bg-surface-bg text-slate-700 border-surface-border hover:bg-slate-100'
-                      }`}
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors ${active || (lvl.id !== 'All' && draftLevelFilter === lvl.id)
+                        ? 'bg-primary text-white border-primary'
+                        : 'bg-surface-bg text-slate-700 border-surface-border hover:bg-slate-100'
+                        }`}
                     >
                       <span>{lvl.label}</span>
                       <span className="opacity-80 tabular-nums">{lvl.count}</span>
@@ -2378,11 +2371,10 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                       setDraftTagFilter((v) => (v === 'new' ? 'all' : 'new'));
                       setDraftPage(1);
                     }}
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors ${
-                      draftTagFilter === 'new'
-                        ? 'bg-sky-600 text-white border-sky-600'
-                        : 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100'
-                    }`}
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors ${draftTagFilter === 'new'
+                      ? 'bg-sky-600 text-white border-sky-600'
+                      : 'bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100'
+                      }`}
                   >
                     <span>Mới từ tệp</span>
                     <span className="tabular-nums">{draftNavStats.newFromFile}</span>
@@ -2397,11 +2389,10 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                       setDraftTagFilter((v) => (v === 'image' ? 'all' : 'image'));
                       setDraftPage(1);
                     }}
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors ${
-                      draftTagFilter === 'image'
-                        ? 'bg-teal-600 text-white border-teal-600'
-                        : 'bg-teal-50 text-teal-700 border-teal-200 hover:bg-teal-100'
-                    }`}
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors ${draftTagFilter === 'image'
+                      ? 'bg-teal-600 text-white border-teal-600'
+                      : 'bg-teal-50 text-teal-700 border-teal-200 hover:bg-teal-100'
+                      }`}
                   >
                     <ImageIcon size={10} aria-hidden="true" />
                     <span>Có ảnh</span>
@@ -2417,11 +2408,10 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                       setDraftTagFilter((v) => (v === 'issue' ? 'all' : 'issue'));
                       setDraftPage(1);
                     }}
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-colors ${
-                      draftTagFilter === 'issue'
-                        ? 'bg-red-600 text-white border-red-600'
-                        : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
-                    }`}
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-colors ${draftTagFilter === 'issue'
+                      ? 'bg-red-600 text-white border-red-600'
+                      : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                      }`}
                   >
                     <AlertCircle size={10} aria-hidden="true" />
                     <span>Cần kiểm tra</span>
@@ -2463,15 +2453,14 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                           type="button"
                           onClick={() => handleJumpToQuestion(originalIndex)}
                           title={`Câu ${originalIndex + 1}${hasIssue ? ' (Cần kiểm tra)' : ''}`}
-                          className={`relative h-7 rounded-lg text-[11px] font-bold tabular-nums border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                            isFocused
-                              ? 'bg-primary text-white border-primary shadow-sm'
-                              : hasIssue
-                                ? 'bg-red-50 text-red-700 border-red-300 hover:bg-red-100'
-                                : isInCurrentPage
-                                  ? 'bg-primary-light/80 text-primary-dark border-primary/30 hover:bg-primary hover:text-white'
-                                  : 'bg-surface-card text-slate-700 border-surface-border hover:border-primary/50 hover:text-primary'
-                          }`}
+                          className={`relative h-7 rounded-lg text-[11px] font-bold tabular-nums border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${isFocused
+                            ? 'bg-primary text-white border-primary shadow-sm'
+                            : hasIssue
+                              ? 'bg-red-50 text-red-700 border-red-300 hover:bg-red-100'
+                              : isInCurrentPage
+                                ? 'bg-primary-light/80 text-primary-dark border-primary/30 hover:bg-primary hover:text-white'
+                                : 'bg-surface-card text-slate-700 border-surface-border hover:border-primary/50 hover:text-primary'
+                            }`}
                         >
                           {originalIndex + 1}
                           {question.bankStatus === 'new' && !isFocused && (
@@ -2557,13 +2546,13 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                             {draftExam.importSummary.duplicateSkippedCount +
                               draftExam.importSummary.invalidSkippedCount >
                               0 && (
-                              <span className="text-amber-700 font-semibold">
-                                · Bỏ qua{' '}
-                                {draftExam.importSummary.duplicateSkippedCount +
-                                  draftExam.importSummary.invalidSkippedCount}{' '}
-                                trùng/lỗi
-                              </span>
-                            )}
+                                <span className="text-amber-700 font-semibold">
+                                  · Bỏ qua{' '}
+                                  {draftExam.importSummary.duplicateSkippedCount +
+                                    draftExam.importSummary.invalidSkippedCount}{' '}
+                                  trùng/lỗi
+                                </span>
+                              )}
                           </div>
                         </div>
                       )}
@@ -2717,9 +2706,8 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                             ref={(el) => {
                               draftCardRefs.current[originalIndex] = el;
                             }}
-                            className={`draft-card ${isFocused ? 'draft-card-jump-focus' : ''} ${
-                              hasIssue ? 'border-red-200 bg-red-50/20' : ''
-                            } ${isCompactCollapsed ? '!p-3' : ''}`}
+                            className={`draft-card ${isFocused ? 'draft-card-jump-focus' : ''} ${hasIssue ? 'border-red-200 bg-red-50/20' : ''
+                              } ${isCompactCollapsed ? '!p-3' : ''}`}
                           >
                             <div className="flex items-center justify-between gap-2 mb-2">
                               <div className="flex items-center gap-1.5 flex-wrap">
@@ -2769,9 +2757,8 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                             </div>
 
                             <div
-                              className={`text-sm font-bold text-slate-900 leading-relaxed break-words ${
-                                isCompactCollapsed ? 'line-clamp-2 text-[13px]' : 'mb-2.5'
-                              }`}
+                              className={`text-sm font-bold text-slate-900 leading-relaxed break-words ${isCompactCollapsed ? 'line-clamp-2 text-[13px]' : 'mb-2.5'
+                                }`}
                             >
                               <QuestionContentRenderer
                                 content={q.text}
@@ -2815,18 +2802,16 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                                       return (
                                         <div
                                           key={oIdx}
-                                          className={`flex items-start gap-2.5 px-2.5 py-2 rounded-xl border text-xs ${
-                                            isCorrect
-                                              ? 'bg-emerald-50 border-emerald-200 text-emerald-900 font-semibold'
-                                              : 'bg-surface-bg border-surface-border text-slate-700'
-                                          }`}
+                                          className={`flex items-start gap-2.5 px-2.5 py-2 rounded-xl border text-xs ${isCorrect
+                                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900 font-semibold'
+                                            : 'bg-surface-bg border-surface-border text-slate-700'
+                                            }`}
                                         >
                                           <span
-                                            className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5 ${
-                                              isCorrect
-                                                ? 'bg-primary text-white'
-                                                : 'bg-surface-card border border-surface-border text-slate-600'
-                                            }`}
+                                            className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5 ${isCorrect
+                                              ? 'bg-primary text-white'
+                                              : 'bg-surface-card border border-surface-border text-slate-600'
+                                              }`}
                                           >
                                             {letter}
                                           </span>
@@ -2929,14 +2914,12 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
               <div className="draft-action-footer">
                 <div className="flex items-center justify-between gap-2 text-[11px] mb-2.5">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className={`font-bold px-2 py-0.5 rounded-md ${
-                      countValid ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'
-                    }`}>
+                    <span className={`font-bold px-2 py-0.5 rounded-md ${countValid ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'
+                      }`}>
                       {qCount}/{MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT} câu
                     </span>
-                    <span className={`font-semibold px-2 py-0.5 rounded-md ${
-                      timeValid ? 'bg-slate-100 text-slate-600' : 'bg-red-50 text-red-700'
-                    }`}>
+                    <span className={`font-semibold px-2 py-0.5 rounded-md ${timeValid ? 'bg-slate-100 text-slate-600' : 'bg-red-50 text-red-700'
+                      }`}>
                       {timeVal} phút
                     </span>
                     <span className="font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
@@ -2954,11 +2937,10 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                       <button
                         type="button"
                         onClick={handleOpenAssignModal}
-                        className={`h-10 px-3 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${
-                          draftExam.accessMode !== 'Public'
-                            ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm'
-                            : 'border border-indigo-200 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white'
-                        }`}
+                        className={`h-10 px-3 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 ${draftExam.accessMode !== 'Public'
+                          ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm'
+                          : 'border border-indigo-200 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white'
+                          }`}
                       >
                         <CalendarClock size={14} aria-hidden="true" />
                         <span>Giao đề</span>
@@ -3216,11 +3198,10 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                     type="button"
                     aria-pressed={publishAccessMode === 'Assigned'}
                     onClick={() => setPublishAccessMode('Assigned')}
-                    className={`px-3 py-2 rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
-                      publishAccessMode === 'Assigned'
-                        ? 'bg-primary text-white border-primary'
-                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                    }`}
+                    className={`px-3 py-2 rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${publishAccessMode === 'Assigned'
+                      ? 'bg-primary text-white border-primary'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
                   >
                     <Lock size={13} aria-hidden="true" />
                     <span>Chỉ định (Assigned)</span>
@@ -3229,11 +3210,10 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                     type="button"
                     aria-pressed={publishAccessMode === 'Public'}
                     onClick={() => setPublishAccessMode('Public')}
-                    className={`px-3 py-2 rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${
-                      publishAccessMode === 'Public'
-                        ? 'bg-blue-600 text-white border-blue-600'
-                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                    }`}
+                    className={`px-3 py-2 rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${publishAccessMode === 'Public'
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
                   >
                     <Globe size={13} aria-hidden="true" />
                     <span>Công khai (Public)</span>
@@ -3269,10 +3249,9 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[200px]">
-              <Search
-                size={15}
-                aria-hidden="true"
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+              <SearchMagnifierIcon
+                size={17}
+                className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               />
               <input
                 type="text"
@@ -3301,7 +3280,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
               disabled={inventoryLoading}
               className="px-3 py-2 rounded-xl border border-surface-border bg-surface-card text-xs font-semibold text-slate-700 hover:bg-surface-muted inline-flex items-center gap-1.5 disabled:opacity-50"
             >
-              <RefreshCw size={13} className={inventoryLoading ? 'animate-spin' : ''} aria-hidden="true" />
+              <RefreshCircleIcon size={16} spinning={inventoryLoading} />
               Làm mới số liệu
             </button>
           </div>

@@ -60,6 +60,11 @@
   border-radius: 12px;
 }
 
+.qc-adm-date-input {
+  color-scheme: light;
+  accent-color: var(--color-primary, #1b8f3d);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .qc-adm-kpi,
   .qc-adm-bar-fill {

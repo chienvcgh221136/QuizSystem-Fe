@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AdminLayout from '../../layouts/AdminLayout';
 import {
@@ -7,14 +7,23 @@ import {
   getAttemptStatusBadge,
   isCompletedAttemptStatus,
   resolveAttemptMetrics,
+  type AdminActivityParams,
+  type AdminActivityTimeRange,
 } from '../../api/services';
-import { Badge, CountUp, GliderTabs } from '../../components/ui';
+import {
+  Badge,
+  CalendarClockFlatIcon,
+  CountUp,
+  ExamPaperIcon,
+  GliderTabs,
+  QuestionBankCylinderIcon,
+  RefreshCircleIcon,
+  StatsChartTrendIcon,
+  UserChatAvatarIcon,
+} from '../../components/ui';
 import { stripCreatedByAI } from '../../utils/strings';
 import {
-  Users,
-  FileText,
   Database,
-  TrendingUp,
   AlertCircle,
   RefreshCw,
   Sparkles,
@@ -28,6 +37,7 @@ import {
   Archive,
   Bot,
   Layers,
+  RotateCcw,
 } from 'lucide-react';
 import './AdminDashboard.css';
 
@@ -61,6 +71,48 @@ interface ExamInventorySummary {
 }
 
 type ActivityFilter = 'all' | 'passed' | 'failed' | 'in_progress';
+
+const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+const TIME_RANGE_OPTIONS: ReadonlyArray<{ id: AdminActivityTimeRange; label: string }> = [
+  { id: 'all', label: 'Tất cả' },
+  { id: 'today', label: 'Hôm nay' },
+  { id: '7d', label: '7 ngày qua' },
+  { id: '30d', label: '30 ngày qua' },
+  { id: 'this_month', label: 'Tháng này' },
+  { id: 'custom', label: 'Tùy chọn' },
+];
+
+const getVietnamDateInput = (offsetDays = 0): string => {
+  const vn = new Date(Date.now() + VN_OFFSET_MS + offsetDays * 86400000);
+  const yyyy = vn.getUTCFullYear();
+  const mm = String(vn.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(vn.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+};
+
+const formatDateInputLabel = (dateStr: string): string => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  if (!match) return dateStr;
+  return `${match[3]}/${match[2]}/${match[1]}`;
+};
+
+const buildActivityParams = (
+  range: AdminActivityTimeRange,
+  fromDate: string,
+  toDate: string
+): AdminActivityParams | undefined => {
+  if (range === 'all') return undefined;
+  if (range === 'custom') {
+    return {
+      range: 'custom',
+      ...(fromDate ? { fromDate } : {}),
+      ...(toDate ? { toDate } : {}),
+      limit: 50,
+    };
+  }
+  return { range, limit: 50 };
+};
 
 const getScoreTone = (pct: number | null, passed: boolean | null) => {
   if (passed === false || (pct !== null && pct < 50)) {
@@ -124,18 +176,61 @@ const AdminDashboard: React.FC = () => {
   const [activity, setActivity] = useState<RecentActivity[]>([]);
   const [examInventory, setExamInventory] = useState<ExamInventorySummary | null>(null);
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
+  const [timeRange, setTimeRange] = useState<AdminActivityTimeRange>('all');
+  const [customFromDate, setCustomFromDate] = useState('');
+  const [customToDate, setCustomToDate] = useState('');
+  const [appliedCustomFrom, setAppliedCustomFrom] = useState('');
+  const [appliedCustomTo, setAppliedCustomTo] = useState('');
+  const [customDateError, setCustomDateError] = useState('');
+  const [activityLoading, setActivityLoading] = useState(false);
+  const [activityError, setActivityError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
   const activityHeadingId = useId();
+  const fromDateInputId = useId();
+  const toDateInputId = useId();
+  const activityRequestIdRef = useRef(0);
+  const activeActivityParamsRef = useRef<AdminActivityParams | undefined>(undefined);
+
+  const fetchActivityOnly = useCallback(async (params?: AdminActivityParams) => {
+    const reqId = ++activityRequestIdRef.current;
+    activeActivityParamsRef.current = params;
+    setActivityLoading(true);
+    setActivityError('');
+    try {
+      const activityRes = await adminApi.getRecentActivity(params);
+      if (reqId !== activityRequestIdRef.current) return;
+      setActivity(Array.isArray(activityRes.data) ? activityRes.data : []);
+      setLastUpdated(new Date());
+    } catch (err: unknown) {
+      if (reqId !== activityRequestIdRef.current) return;
+      const apiMsg =
+        typeof err === 'object' &&
+        err !== null &&
+        'response' in err &&
+        typeof (err as { response?: { data?: { message?: unknown } } }).response?.data?.message ===
+          'string'
+          ? ((err as { response?: { data?: { message?: string } } }).response?.data?.message ?? '')
+          : '';
+      setActivityError(
+        apiMsg || 'Không thể tải danh sách hoạt động theo khoảng thời gian đã chọn. Vui lòng thử lại.'
+      );
+    } finally {
+      if (reqId === activityRequestIdRef.current) {
+        setActivityLoading(false);
+      }
+    }
+  }, []);
 
   const fetchDashboard = useCallback(async (isMounted?: () => boolean) => {
+    const reqId = ++activityRequestIdRef.current;
     try {
       const [statsRes, activityRes, baseExamsRes, draftExamsRes, publishedExamsRes] =
         await Promise.all([
           adminApi.getStats(),
-          adminApi.getRecentActivity(),
+          adminApi.getRecentActivity(activeActivityParamsRef.current),
           examsApi.getAdminList({ page: 1, pageSize: 1, scope: 'active', source: 'admin' }).catch(() => null),
           examsApi
             .getAdminList({ page: 1, pageSize: 1, scope: 'active', status: 'Draft', source: 'all' })
@@ -149,7 +244,10 @@ const AdminDashboard: React.FC = () => {
 
       const stats = statsRes.data ?? null;
       setStatsData(stats);
-      setActivity(Array.isArray(activityRes.data) ? activityRes.data : []);
+      if (reqId === activityRequestIdRef.current) {
+        setActivity(Array.isArray(activityRes.data) ? activityRes.data : []);
+        setActivityError('');
+      }
       setLastUpdated(new Date());
       setLoadError('');
 
@@ -179,6 +277,9 @@ const AdminDashboard: React.FC = () => {
     } finally {
       if (!isMounted || isMounted()) {
         setLoading(false);
+        if (reqId === activityRequestIdRef.current) {
+          setActivityLoading(false);
+        }
       }
     }
   }, []);
@@ -197,7 +298,61 @@ const AdminDashboard: React.FC = () => {
   const handleRetry = () => {
     setLoading(true);
     setLoadError('');
+    setActivityError('');
     void fetchDashboard();
+  };
+
+  const handleSelectTimeRange = (nextRange: AdminActivityTimeRange) => {
+    setCustomDateError('');
+    setTimeRange(nextRange);
+
+    if (nextRange === 'custom') {
+      if (!customFromDate && !customToDate) {
+        const defaultFrom = getVietnamDateInput(-6);
+        const defaultTo = getVietnamDateInput(0);
+        setCustomFromDate(defaultFrom);
+        setCustomToDate(defaultTo);
+        setAppliedCustomFrom(defaultFrom);
+        setAppliedCustomTo(defaultTo);
+        void fetchActivityOnly(buildActivityParams('custom', defaultFrom, defaultTo));
+        return;
+      }
+
+      const targetFrom = appliedCustomFrom || customFromDate;
+      const targetTo = appliedCustomTo || customToDate;
+      if (targetFrom && targetTo && targetFrom > targetTo) {
+        setCustomDateError('Ngày bắt đầu không được lớn hơn ngày kết thúc.');
+        return;
+      }
+      setAppliedCustomFrom(targetFrom);
+      setAppliedCustomTo(targetTo);
+      void fetchActivityOnly(buildActivityParams('custom', targetFrom, targetTo));
+      return;
+    }
+
+    void fetchActivityOnly(buildActivityParams(nextRange, '', ''));
+  };
+
+  const handleApplyCustomRange = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customFromDate && !customToDate) {
+      setCustomDateError('Vui lòng chọn ít nhất ngày bắt đầu hoặc ngày kết thúc.');
+      return;
+    }
+    if (customFromDate && customToDate && customFromDate > customToDate) {
+      setCustomDateError('Ngày bắt đầu không được lớn hơn ngày kết thúc.');
+      return;
+    }
+    setCustomDateError('');
+    setAppliedCustomFrom(customFromDate);
+    setAppliedCustomTo(customToDate);
+    void fetchActivityOnly(buildActivityParams('custom', customFromDate, customToDate));
+  };
+
+  const handleResetTimeFilter = () => {
+    setTimeRange('all');
+    setCustomDateError('');
+    void fetchActivityOnly(undefined);
   };
 
   const formatTime = (timeStr: string) => {
@@ -295,6 +450,34 @@ const AdminDashboard: React.FC = () => {
     { id: 'in_progress', label: 'Đang làm', count: activityCounts.inProgress },
   ];
 
+  const todayVnDate = getVietnamDateInput(0);
+
+  const activeTimeRangeLabel = useMemo(() => {
+    switch (timeRange) {
+      case 'today':
+        return 'Hôm nay';
+      case '7d':
+        return '7 ngày qua';
+      case '30d':
+        return '30 ngày qua';
+      case 'this_month':
+        return 'Tháng này';
+      case 'custom':
+        if (appliedCustomFrom && appliedCustomTo) {
+          return `${formatDateInputLabel(appliedCustomFrom)} – ${formatDateInputLabel(appliedCustomTo)}`;
+        }
+        if (appliedCustomFrom) {
+          return `Từ ${formatDateInputLabel(appliedCustomFrom)}`;
+        }
+        if (appliedCustomTo) {
+          return `Đến ${formatDateInputLabel(appliedCustomTo)}`;
+        }
+        return 'Tùy chọn';
+      default:
+        return null;
+    }
+  }, [timeRange, appliedCustomFrom, appliedCustomTo]);
+
   return (
     <AdminLayout>
       <div className="flex flex-col gap-5 sm:gap-6">
@@ -335,7 +518,7 @@ const AdminDashboard: React.FC = () => {
                 disabled={loading}
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-sm transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+                <RefreshCircleIcon size={17} spinning={loading} />
                 Làm mới
               </button>
               <button
@@ -379,8 +562,8 @@ const AdminDashboard: React.FC = () => {
             className="qc-adm-kpi group text-left flex flex-col justify-between rounded-2xl border border-surface-border bg-surface-card p-4 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <div className="flex items-start justify-between gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-                <Users size={19} aria-hidden="true" />
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-50 border border-slate-200/80">
+                <UserChatAvatarIcon size={28} />
               </div>
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400 group-hover:text-primary transition-colors">
                 Quản lý
@@ -411,8 +594,8 @@ const AdminDashboard: React.FC = () => {
             className="qc-adm-kpi group text-left flex flex-col justify-between rounded-2xl border border-surface-border bg-surface-card p-4 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <div className="flex items-start justify-between gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-light text-primary">
-                <FileText size={19} aria-hidden="true" />
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-50 border border-slate-200/80">
+                <ExamPaperIcon size={28} />
               </div>
               {examInventory && examInventory.draftCount > 0 ? (
                 <span className="inline-flex items-center rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-bold text-amber-800">
@@ -453,8 +636,8 @@ const AdminDashboard: React.FC = () => {
             className="qc-adm-kpi group text-left flex flex-col justify-between rounded-2xl border border-surface-border bg-surface-card p-4 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <div className="flex items-start justify-between gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-50 text-purple-600">
-                <Database size={19} aria-hidden="true" />
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-50 border border-slate-200/80">
+                <QuestionBankCylinderIcon size={28} />
               </div>
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400 group-hover:text-primary transition-colors">
                 Ngân hàng
@@ -485,8 +668,8 @@ const AdminDashboard: React.FC = () => {
             className="qc-adm-kpi group text-left flex flex-col justify-between rounded-2xl border border-surface-border bg-surface-card p-4 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <div className="flex items-start justify-between gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-                <TrendingUp size={19} aria-hidden="true" />
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-50 border border-slate-200/80">
+                <StatsChartTrendIcon size={28} />
               </div>
               {!loading && statsData?.passRate != null && (
                 <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold ${passRateTone.pill}`}>
@@ -543,21 +726,29 @@ const AdminDashboard: React.FC = () => {
             aria-labelledby={activityHeadingId}
             className="min-w-0 rounded-2xl border border-surface-border bg-surface-card p-5 shadow-sm"
           >
-            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h2 id={activityHeadingId} className="text-[15px] font-bold text-slate-900">
-                  Hoạt động làm bài gần đây
-                </h2>
+            <div className="mb-3.5 flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1 basis-[240px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 id={activityHeadingId} className="text-[15px] font-bold text-slate-900">
+                    Hoạt động làm bài gần đây
+                  </h2>
+                  {activeTimeRangeLabel && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-primary-light px-2.5 py-0.5 text-[11px] font-bold text-primary-dark">
+                      <CalendarClockFlatIcon size={14} />
+                      {activeTimeRangeLabel}
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Theo dõi nhanh trạng thái nộp bài, điểm số và kết quả đạt/chưa đạt của học viên.
                 </p>
               </div>
 
-              {!loading && !loadError && activity.length > 0 && (
+              {!loading && !loadError && !activityError && activity.length > 0 && (
                 <GliderTabs<ActivityFilter>
                   ariaLabel="Lọc hoạt động gần đây theo kết quả"
                   size="sm"
-                  className="!pb-0.5"
+                  className="!pb-0.5 shrink-0 max-w-full"
                   value={activityFilter}
                   onChange={(next) => setActivityFilter(next)}
                   items={filterOptions.map((opt) => ({
@@ -575,22 +766,194 @@ const AdminDashboard: React.FC = () => {
               )}
             </div>
 
-            {loading ? (
+            {/* Time Filter Bar */}
+            {!loadError && (
+              <div className="mb-4 flex flex-col gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5 sm:p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    role="group"
+                    aria-label="Lọc hoạt động làm bài theo thời gian"
+                    className="flex flex-wrap items-center gap-1.5"
+                  >
+                    <span className="inline-flex items-center gap-1.5 pr-1 text-[11px] font-bold text-slate-500 uppercase tracking-wide">
+                      <CalendarClockFlatIcon size={17} />
+                      Thời gian
+                    </span>
+                    {TIME_RANGE_OPTIONS.map((option) => {
+                      const isActive = timeRange === option.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          aria-pressed={isActive}
+                          disabled={loading}
+                          onClick={() => handleSelectTimeRange(option.id)}
+                          className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-60 ${
+                            isActive
+                              ? 'bg-primary text-white shadow-sm'
+                              : 'bg-white text-slate-600 border border-slate-200/90 hover:border-primary/40 hover:text-primary'
+                          }`}
+                        >
+                          {option.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {!loading && (
+                    <div className="flex items-center gap-2 text-[11px] font-medium text-slate-500">
+                      {activityLoading ? (
+                        <span className="inline-flex items-center gap-1.5 text-primary font-semibold">
+                          <RefreshCw size={12} className="animate-spin" aria-hidden="true" />
+                          Đang lọc...
+                        </span>
+                      ) : (
+                        <span className="tabular-nums">
+                          {timeRange === 'all'
+                            ? `${activity.length} lượt gần nhất`
+                            : `${activity.length} lượt trong kỳ`}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {timeRange === 'custom' && (
+                  <form
+                    onSubmit={handleApplyCustomRange}
+                    className="flex flex-col gap-2.5 border-t border-slate-200/80 pt-2.5 sm:flex-row sm:flex-wrap sm:items-end"
+                  >
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor={fromDateInputId}
+                        className="text-[11px] font-semibold text-slate-600"
+                      >
+                        Từ ngày
+                      </label>
+                      <input
+                        id={fromDateInputId}
+                        type="date"
+                        value={customFromDate}
+                        max={customToDate || todayVnDate}
+                        onChange={(e) => {
+                          setCustomFromDate(e.target.value);
+                          if (customDateError) setCustomDateError('');
+                        }}
+                        className="qc-adm-date-input h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800 shadow-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor={toDateInputId}
+                        className="text-[11px] font-semibold text-slate-600"
+                      >
+                        Đến ngày
+                      </label>
+                      <input
+                        id={toDateInputId}
+                        type="date"
+                        value={customToDate}
+                        min={customFromDate || undefined}
+                        max={todayVnDate}
+                        onChange={(e) => {
+                          setCustomToDate(e.target.value);
+                          if (customDateError) setCustomDateError('');
+                        }}
+                        className="qc-adm-date-input h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800 shadow-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={activityLoading}
+                        className="inline-flex h-8 items-center justify-center rounded-lg bg-primary px-3 text-xs font-bold text-white shadow-sm transition-colors hover:bg-primary-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        Áp dụng
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleResetTimeFilter}
+                        disabled={activityLoading}
+                        className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <RotateCcw size={12} aria-hidden="true" />
+                        Đặt lại
+                      </button>
+                    </div>
+
+                    {customDateError && (
+                      <p role="alert" className="w-full text-xs font-medium text-red-600">
+                        {customDateError}
+                      </p>
+                    )}
+                  </form>
+                )}
+              </div>
+            )}
+
+            {loading || activityLoading ? (
               <div className="flex flex-col items-center justify-center gap-2 py-12 text-slate-500" role="status">
                 <RefreshCw size={20} className="animate-spin text-primary" aria-hidden="true" />
-                <span className="text-xs font-medium">Đang tải dữ liệu hoạt động...</span>
+                <span className="text-xs font-medium">
+                  {loading ? 'Đang tải dữ liệu hoạt động...' : 'Đang lọc hoạt động theo thời gian...'}
+                </span>
               </div>
             ) : loadError ? (
               <div className="py-10 text-center text-xs text-slate-600">
                 Không thể hiển thị danh sách hoạt động do lỗi tải dữ liệu.
               </div>
+            ) : activityError ? (
+              <div
+                role="alert"
+                className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-red-200 bg-red-50/70 px-4 py-8 text-center text-xs text-red-700"
+              >
+                <AlertCircle size={20} aria-hidden="true" />
+                <p className="font-semibold">{activityError}</p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void fetchActivityOnly(activeActivityParamsRef.current)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                  >
+                    <RefreshCw size={12} aria-hidden="true" />
+                    Thử lại
+                  </button>
+                  {timeRange !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={handleResetTimeFilter}
+                      className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                    >
+                      Xem tất cả
+                    </button>
+                  )}
+                </div>
+              </div>
             ) : activity.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-1.5 py-12 text-center">
                 <Clock size={22} className="text-slate-400" aria-hidden="true" />
-                <p className="text-sm font-semibold text-slate-700">Chưa có hoạt động nào gần đây</p>
-                <p className="text-xs text-slate-500">
-                  Các lượt làm bài thi mới nhất của học viên sẽ xuất hiện tại đây.
+                <p className="text-sm font-semibold text-slate-700">
+                  {timeRange === 'all'
+                    ? 'Chưa có hoạt động nào gần đây'
+                    : 'Không có hoạt động làm bài trong khoảng thời gian này'}
                 </p>
+                <p className="text-xs text-slate-500">
+                  {timeRange === 'all'
+                    ? 'Các lượt làm bài thi mới nhất của học viên sẽ xuất hiện tại đây.'
+                    : `Không ghi nhận lượt làm bài nào trong khoảng "${activeTimeRangeLabel}".`}
+                </p>
+                {timeRange !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={handleResetTimeFilter}
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+                  >
+                    <RotateCcw size={12} aria-hidden="true" />
+                    Xem tất cả hoạt động gần nhất
+                  </button>
+                )}
               </div>
             ) : filteredActivity.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
@@ -602,7 +965,7 @@ const AdminDashboard: React.FC = () => {
                   onClick={() => setActivityFilter('all')}
                   className="text-xs font-bold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
                 >
-                  Xem tất cả {activity.length} lượt gần nhất
+                  Xem tất cả {activity.length} lượt{activeTimeRangeLabel ? ` (${activeTimeRangeLabel})` : ' gần nhất'}
                 </button>
               </div>
             ) : (

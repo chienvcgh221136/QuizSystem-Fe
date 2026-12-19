@@ -7,14 +7,19 @@ import {
   resolveAttemptMetrics,
 } from '../../api/services';
 import UserLayout from '../../layouts/UserLayout';
-import { Badge, SearchableCategoryFilter } from '../../components/ui';
+import {
+  Badge,
+  FailCircleIcon,
+  PassCircleIcon,
+  SearchableCategoryFilter,
+  SearchMagnifierIcon,
+} from '../../components/ui';
 import {
   CheckCircle2,
   Clock,
   ChevronRight,
   AlertCircle,
   RefreshCw,
-  XCircle,
   Search,
   Award,
   BarChart3,
@@ -405,9 +410,9 @@ const HistoryPage: React.FC = () => {
             {!isCompleted || passed === null ? (
               <Clock size={20} aria-hidden="true" />
             ) : passed ? (
-              <CheckCircle2 size={20} aria-hidden="true" />
+              <PassCircleIcon size={24} />
             ) : (
-              <XCircle size={20} aria-hidden="true" />
+              <FailCircleIcon size={24} />
             )}
           </div>
           <div className="flex-1 min-w-0">
@@ -655,10 +660,9 @@ const HistoryPage: React.FC = () => {
                   <label htmlFor={searchInputId} className="sr-only">
                     Tìm kiếm lịch sử theo tên đề thi hoặc chủ đề
                   </label>
-                  <Search
-                    size={16}
-                    aria-hidden="true"
-                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                  <SearchMagnifierIcon
+                    size={18}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                   />
                   <input
                     id={searchInputId}
