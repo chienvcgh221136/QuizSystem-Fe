@@ -5,7 +5,6 @@ import { useAuth } from '../context/auth-context';
 import {
   Bell,
   LogOut,
-  KeyRound,
   Home,
   FileText,
   History,
@@ -15,7 +14,7 @@ import {
 import { notificationsApi } from '../api/services';
 import UserChatbot from '../pages/user/UserChatbot';
 import ChangePasswordModal from '../components/auth/ChangePasswordModal';
-import { Toast } from '../components/ui';
+import { PasswordKeyIcon, Toast } from '../components/ui';
 import './UserLayout.css';
 
 interface NotificationItem {
@@ -860,7 +859,7 @@ const UserLayout = ({ children }: { children: ReactNode }) => {
                         className={`qc-u413-it ${activeUserItem === 0 ? 'is-on' : ''}`}
                       >
                         <span className="qc-u413-ic qc-u413-c-pass" aria-hidden="true">
-                          <KeyRound size={16} />
+                          <PasswordKeyIcon size={20} />
                         </span>
                         <span className="min-w-0">
                           <b>Đổi mật khẩu</b>

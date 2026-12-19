@@ -4,7 +4,6 @@ import AdminLayout from '../../layouts/AdminLayout';
 import { questionsApi } from '../../api/services';
 import {
   PlusCircle,
-  Search,
   Edit2,
   Trash2,
   Database,
@@ -16,7 +15,6 @@ import {
   Loader2,
   AlertCircle,
   Download,
-  RefreshCw,
   Copy,
   Lightbulb,
   ChevronLeft,
@@ -37,6 +35,8 @@ import {
   Toast,
   GliderTabs,
   QuestionContentRenderer,
+  RefreshCircleIcon,
+  SearchMagnifierIcon,
 } from '../../components/ui';
 import ExcelQuestionImportModal from '../../components/admin/ExcelQuestionImportModal';
 import QuestionFormatToolbar from '../../components/admin/QuestionFormatToolbar';
@@ -732,11 +732,7 @@ const AdminQuestions: React.FC = () => {
               disabled={loading}
               className="inline-flex items-center gap-2 bg-surface-card text-slate-700 border border-surface-border px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold hover:bg-surface-muted transition-colors shadow-sm disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
-              <RefreshCw
-                size={15}
-                className={loading ? 'animate-spin' : ''}
-                aria-hidden="true"
-              />
+              <RefreshCircleIcon size={18} spinning={loading} />
               <span>Làm mới</span>
             </button>
             <button
@@ -813,10 +809,9 @@ const AdminQuestions: React.FC = () => {
               <label htmlFor={searchInputId} className="sr-only">
                 Tìm kiếm nội dung, ID hoặc đáp án câu hỏi
               </label>
-              <Search
-                aria-hidden="true"
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-                size={17}
+              <SearchMagnifierIcon
+                className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                size={18}
               />
               <input
                 id={searchInputId}

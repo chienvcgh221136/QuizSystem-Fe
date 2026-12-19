@@ -1,9 +1,35 @@
 /* Reusable Sliding Glider Pill Tabs (adapted for QuizChat Admin) */
 .qc-glider-wrap {
+  --gt-mask-start: 0px;
+  --gt-mask-end: 0px;
   max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
+  scroll-padding-inline: 28px;
   padding: 2px 2px 6px;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--gt-mask-start),
+    #000 calc(100% - var(--gt-mask-end)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--gt-mask-start),
+    #000 calc(100% - var(--gt-mask-end)),
+    transparent 100%
+  );
+}
+
+.qc-glider-wrap.has-scroll-start {
+  --gt-mask-start: 22px;
+}
+
+.qc-glider-wrap.has-scroll-end {
+  --gt-mask-end: 28px;
 }
 
 .qc-glider-wrap::-webkit-scrollbar {
@@ -106,6 +132,7 @@
 .qc-glider-tab {
   position: relative;
   z-index: 2;
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -186,6 +213,54 @@
   background: var(--gt-badge-bg);
   color: var(--gt-badge-fg);
   transform: scale(1.04);
+}
+
+@media (max-width: 639px) {
+  .qc-glider-tabs {
+    padding: 4px;
+  }
+
+  .qc-glider-pill {
+    top: 4px;
+    bottom: 4px;
+  }
+
+  .qc-glider-tab {
+    height: 34px;
+    padding: 0 11px;
+    font-size: 12px;
+    gap: 5px;
+  }
+
+  .qc-glider-badge {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    font-size: 10.5px;
+  }
+
+  .qc-glider-tabs.is-sm {
+    padding: 3px;
+  }
+
+  .qc-glider-tabs.is-sm .qc-glider-pill {
+    top: 3px;
+    bottom: 3px;
+  }
+
+  .qc-glider-tabs.is-sm .qc-glider-tab {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 11.5px;
+    gap: 4px;
+  }
+
+  .qc-glider-tabs.is-sm .qc-glider-badge {
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    font-size: 10px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

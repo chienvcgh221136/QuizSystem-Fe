@@ -30,3 +30,26 @@ export type { ExcelUploadDropzoneProps } from './ExcelUploadDropzone';
 
 export { SearchableCategoryFilter } from './SearchableCategoryFilter';
 export type { SearchableCategoryFilterProps } from './SearchableCategoryFilter';
+
+export { SearchMagnifierIcon } from './SearchMagnifierIcon';
+export type { SearchMagnifierIconProps } from './SearchMagnifierIcon';
+
+export { UserChatAvatarIcon } from './UserChatAvatarIcon';
+export type { UserChatAvatarIconProps } from './UserChatAvatarIcon';
+
+export {
+  CalendarClockFlatIcon,
+  ExamPaperIcon,
+  QuestionBankCylinderIcon,
+  StatsChartTrendIcon,
+} from './AdminOverviewIcons';
+export type { OverviewIconProps } from './AdminOverviewIcons';
+
+export { RefreshCircleIcon } from './RefreshCircleIcon';
+export type { RefreshCircleIconProps } from './RefreshCircleIcon';
+
+export { StudentViewCapIcon, PasswordKeyIcon } from './AccountMenuIcons';
+export type { AccountMenuIconProps } from './AccountMenuIcons';
+
+export { PassCircleIcon, FailCircleIcon } from './ResultStatusIcons';
+export type { ResultStatusIconProps } from './ResultStatusIcons';

@@ -951,9 +951,19 @@ export const chatbotApi = {
     api.delete('/Chatbot/history', scope ? { params: { scope } } : undefined),
 };
 
+export type AdminActivityTimeRange = 'all' | 'today' | '7d' | '30d' | 'this_month' | 'custom';
+
+export interface AdminActivityParams {
+  range?: AdminActivityTimeRange;
+  fromDate?: string;
+  toDate?: string;
+  limit?: number;
+}
+
 export const adminApi = {
   getStats: () => api.get('/Admin/stats'),
-  getRecentActivity: () => api.get('/Admin/recent-activity'),
+  getRecentActivity: (params?: AdminActivityParams) =>
+    api.get('/Admin/recent-activity', params ? { params } : undefined),
 };
 
 export const notificationsApi = {

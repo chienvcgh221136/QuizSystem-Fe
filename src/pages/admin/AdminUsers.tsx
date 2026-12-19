@@ -12,7 +12,6 @@ import {
 import { stripCreatedByAI } from '../../utils/strings';
 import {
   UserPlus,
-  Search,
   Edit2,
   Trash2,
   Shield,
@@ -24,7 +23,6 @@ import {
   AlertCircle,
   Loader2,
   FileSpreadsheet,
-  RefreshCw,
   X,
   Eye,
   EyeOff,
@@ -39,7 +37,7 @@ import {
   Sparkles,
   BookOpen,
 } from 'lucide-react';
-import { Modal, ConfirmDialog, Toast, Badge, GliderTabs } from '../../components/ui';
+import { Modal, ConfirmDialog, Toast, Badge, GliderTabs, RefreshCircleIcon, SearchMagnifierIcon } from '../../components/ui';
 import ExcelUserImportModal from '../../components/admin/ExcelUserImportModal';
 import StudentGroupsTab from '../../components/admin/StudentGroupsTab';
 
@@ -404,11 +402,7 @@ const AdminUsers: React.FC = () => {
               disabled={loading}
               className="inline-flex items-center justify-center gap-2 bg-surface-card border border-surface-border text-slate-700 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold hover:bg-surface-muted transition-colors shadow-sm disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
-              <RefreshCw
-                size={15}
-                className={loading ? 'animate-spin' : ''}
-                aria-hidden="true"
-              />
+              <RefreshCircleIcon size={18} spinning={loading} />
               <span>Làm mới</span>
             </button>
             <button
@@ -499,10 +493,9 @@ const AdminUsers: React.FC = () => {
             <label htmlFor={searchInputId} className="sr-only">
               Tìm kiếm theo tên, username hoặc email
             </label>
-            <Search
-              aria-hidden="true"
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-              size={17}
+            <SearchMagnifierIcon
+              className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              size={18}
             />
             <input
               id={searchInputId}

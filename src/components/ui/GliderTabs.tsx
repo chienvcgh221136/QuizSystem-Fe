@@ -29,10 +29,12 @@ export function GliderTabs<T extends string = string>({
   size = 'md',
   className = '',
 }: GliderTabsProps<T>) {
+  const wrapRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const pillRef = useRef<HTMLSpanElement>(null);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [ready, setReady] = useState(false);
+  const [scrollHint, setScrollHint] = useState({ start: false, end: false });
 
   const activeIndex = Math.max(
     0,
@@ -57,23 +59,67 @@ export function GliderTabs<T extends string = string>({
     }
   }, [activeIndex]);
 
+  const syncScrollHint = useCallback(() => {
+    const wrapEl = wrapRef.current;
+    if (!wrapEl) return;
+    const start = wrapEl.scrollLeft > 2;
+    const end = wrapEl.scrollLeft + wrapEl.clientWidth < wrapEl.scrollWidth - 2;
+    setScrollHint((prev) =>
+      prev.start === start && prev.end === end ? prev : { start, end }
+    );
+  }, []);
+
   useLayoutEffect(() => {
     syncGlider(!ready);
+    syncScrollHint();
     if (!ready) {
       const raf = window.requestAnimationFrame(() => setReady(true));
       return () => window.cancelAnimationFrame(raf);
     }
-  }, [syncGlider, ready, items]);
+  }, [syncGlider, syncScrollHint, ready, items]);
+
+  useEffect(() => {
+    const wrapEl = wrapRef.current;
+    const activeTab = tabRefs.current[activeIndex];
+    if (!wrapEl || !activeTab) return;
+    if (wrapEl.scrollWidth <= wrapEl.clientWidth + 2) return;
+
+    const tabLeft = activeTab.offsetLeft;
+    const tabRight = tabLeft + activeTab.offsetWidth;
+    const viewLeft = wrapEl.scrollLeft;
+    const viewRight = viewLeft + wrapEl.clientWidth;
+    const pad = 28;
+
+    let nextScrollLeft: number | null = null;
+    if (tabLeft - pad < viewLeft) {
+      nextScrollLeft = Math.max(0, tabLeft - pad);
+    } else if (tabRight + pad > viewRight) {
+      nextScrollLeft = tabRight + pad - wrapEl.clientWidth;
+    }
+
+    if (nextScrollLeft !== null) {
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      wrapEl.scrollTo({
+        left: nextScrollLeft,
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      });
+    }
+  }, [activeIndex]);
 
   useEffect(() => {
     const trackEl = trackRef.current;
-    if (!trackEl || typeof ResizeObserver === 'undefined') return;
+    const wrapEl = wrapRef.current;
+    if (!trackEl || !wrapEl || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       syncGlider(true);
+      syncScrollHint();
     });
     observer.observe(trackEl);
+    observer.observe(wrapEl);
     return () => observer.disconnect();
-  }, [syncGlider]);
+  }, [syncGlider, syncScrollHint]);
 
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>, idx: number) => {
     let nextIdx: number | null = null;
@@ -91,7 +137,11 @@ export function GliderTabs<T extends string = string>({
   };
 
   return (
-    <div className={`qc-glider-wrap ${className}`}>
+    <div
+      ref={wrapRef}
+      onScroll={syncScrollHint}
+      className={`qc-glider-wrap ${scrollHint.start ? 'has-scroll-start' : ''} ${scrollHint.end ? 'has-scroll-end' : ''} ${className}`}
+    >
       <div
         ref={trackRef}
         role="tablist"

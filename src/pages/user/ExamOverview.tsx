@@ -7,7 +7,7 @@ import {
   isCompletedAttemptStatus,
   type ExamOverviewResponse,
 } from '../../api/services';
-import { Badge, Toast } from '../../components/ui';
+import { Badge, RefreshCircleIcon, Toast } from '../../components/ui';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -20,7 +20,6 @@ import {
   Loader2,
   Lock,
   Play,
-  RefreshCw,
   ShieldAlert,
 } from 'lucide-react';
 import {
@@ -227,7 +226,7 @@ const ExamOverview: React.FC = () => {
             disabled={loading}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800"
           >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Cập nhật
+            <RefreshCircleIcon size={16} spinning={loading} /> Cập nhật
           </button>
         </div>
 

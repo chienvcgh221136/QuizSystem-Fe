@@ -10,6 +10,8 @@ import {
   Badge,
   MarkdownRenderer,
   QuestionContentRenderer,
+  RefreshCircleIcon,
+  SearchMagnifierIcon,
   Toast,
   type ToastData,
 } from '../../components/ui';
@@ -29,7 +31,6 @@ import {
   Maximize2,
   RefreshCw,
   RotateCcw,
-  Search,
   Sparkles,
   X,
   XCircle,
@@ -666,7 +667,7 @@ const WrongQuestions: React.FC = () => {
               disabled={loading}
               className="inline-flex items-center gap-1.5 rounded-xl border border-surface-border bg-surface-card px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-primary transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
-              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+              <RefreshCircleIcon size={17} spinning={loading} />
               Làm mới
             </button>
           </div>
@@ -681,10 +682,9 @@ const WrongQuestions: React.FC = () => {
                   Tìm kiếm nội dung câu hỏi
                 </label>
                 <div className="relative">
-                  <Search
-                    size={16}
-                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-                    aria-hidden="true"
+                  <SearchMagnifierIcon
+                    size={18}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                   />
                   <input
                     id={searchInputId}

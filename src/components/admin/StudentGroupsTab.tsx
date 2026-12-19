@@ -4,7 +4,7 @@ import {
   type StudentGroupDetail,
   type StudentGroupItem,
 } from '../../api/services';
-import { Modal, ConfirmDialog, Badge } from '../ui';
+import { Modal, ConfirmDialog, Badge, RefreshCircleIcon, SearchMagnifierIcon } from '../ui';
 import {
   Users,
   Plus,
@@ -12,10 +12,8 @@ import {
   Trash2,
   UserPlus,
   UserMinus,
-  Search,
   Loader2,
   AlertCircle,
-  RefreshCw,
   CalendarClock,
 } from 'lucide-react';
 import { formatVietnamDateTime } from '../../utils/examTime';
@@ -247,10 +245,9 @@ const StudentGroupsTab: React.FC<StudentGroupsTabProps> = ({ users, onToast }) =
     <div className="flex flex-col gap-4">
       <div className="bg-surface-card border border-surface-border rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
         <div className="relative flex-1 max-w-md">
-          <Search
-            size={15}
-            aria-hidden="true"
-            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+          <SearchMagnifierIcon
+            size={17}
+            className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
           />
           <input
             type="text"
@@ -267,7 +264,7 @@ const StudentGroupsTab: React.FC<StudentGroupsTabProps> = ({ users, onToast }) =
             onClick={() => void fetchGroups()}
             className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl bg-white border border-surface-border text-xs font-semibold text-slate-700 hover:bg-surface-muted transition-colors"
           >
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
+            <RefreshCircleIcon size={17} spinning={loading} />
             <span>Làm mới</span>
           </button>
           <button

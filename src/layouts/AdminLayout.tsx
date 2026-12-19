@@ -11,13 +11,11 @@ import {
   LogOut,
   Menu,
   X,
-  KeyRound,
   ChevronDown,
   ChevronLeft,
-  GraduationCap,
 } from 'lucide-react';
 import ChangePasswordModal from '../components/auth/ChangePasswordModal';
-import { Toast } from '../components/ui';
+import { PasswordKeyIcon, StudentViewCapIcon, Toast } from '../components/ui';
 import './AdminLayout.css';
 
 const SIDEBAR_COLLAPSED_KEY = 'qc_admin_sidebar_collapsed';
@@ -480,11 +478,11 @@ const AdminLayout = ({ children }: { children: ReactNode }) => {
                       <span
                         className="qc-adm-menu-ic"
                         style={
-                          { '--ic-bg': '#eff6ff', '--ic-fg': '#1d4ed8' } as React.CSSProperties
+                          { '--ic-bg': '#eef7ed', '--ic-fg': '#5e8850' } as React.CSSProperties
                         }
                         aria-hidden="true"
                       >
-                        <GraduationCap size={16} />
+                        <StudentViewCapIcon size={20} />
                       </span>
                       <span className="min-w-0">
                         <b>Giao diện học viên</b>
@@ -509,11 +507,11 @@ const AdminLayout = ({ children }: { children: ReactNode }) => {
                       <span
                         className="qc-adm-menu-ic"
                         style={
-                          { '--ic-bg': '#e8f5ee', '--ic-fg': '#1b8f3d' } as React.CSSProperties
+                          { '--ic-bg': '#fff6e0', '--ic-fg': '#d97706' } as React.CSSProperties
                         }
                         aria-hidden="true"
                       >
-                        <KeyRound size={16} />
+                        <PasswordKeyIcon size={20} />
                       </span>
                       <span className="min-w-0">
                         <b>Đổi mật khẩu</b>

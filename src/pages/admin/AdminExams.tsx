@@ -4,9 +4,7 @@ import AdminLayout from '../../layouts/AdminLayout';
 import { examsApi, questionsApi, type AdminExamItem } from '../../api/services';
 import {
   Plus,
-  Pencil,
   Trash2,
-  Search,
   Check,
   CheckCircle2,
   ArrowUp,
@@ -14,13 +12,11 @@ import {
   AlertCircle,
   Loader2,
   FileText,
-  Download,
   ListChecks,
   Archive,
   RotateCcw,
   FileSpreadsheet,
   Sparkles,
-  RefreshCw,
   X,
   Bot,
   Clock,
@@ -41,9 +37,21 @@ import {
   Badge,
   GliderTabs,
   QuestionContentRenderer,
+  RefreshCircleIcon,
 } from '../../components/ui';
 import ExcelQuestionImportModal from '../../components/admin/ExcelQuestionImportModal';
 import ExamAssignmentsModal from '../../components/admin/ExamAssignmentsModal';
+import ExamActionMenu, {
+  ArchiveBoxIcon,
+  DeleteTrashIcon,
+  DownloadCircleIcon,
+  EditPencilIcon,
+  MenuItemLockIcon,
+  SearchMagnifierIcon,
+  type ExamActionMenuBadge,
+  type ExamActionMenuItem,
+} from '../../components/admin/ExamActionMenu';
+import './AdminExams.css';
 
 const FIXED_TOTAL_SCORE = 10;
 const MIN_TIME_LIMIT = 15;
@@ -239,6 +247,7 @@ const AdminExams: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<Exam | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [exportingId, setExportingId] = useState<number | null>(null);
+  const [openMenuExamId, setOpenMenuExamId] = useState<number | null>(null);
 
   const [toast, setToast] = useState<{
     message: string;
@@ -869,6 +878,7 @@ const AdminExams: React.FC = () => {
       a.click();
       a.remove();
       window.URL.revokeObjectURL(downloadUrl);
+      setToast({ message: 'Đã tải xuống file Excel đề thi.', variant: 'success' });
     } catch (e) {
       console.error(e);
       setToast({ message: 'Có lỗi xảy ra khi xuất Excel.', variant: 'error' });
@@ -878,6 +888,7 @@ const AdminExams: React.FC = () => {
   };
 
   const selectPortfolioSection = (section: 'admin' | 'ai' | 'archived') => {
+    setOpenMenuExamId(null);
     if (section === 'archived') {
       if (viewMode === 'archived') return;
       debouncedSearchRef.current = '';
@@ -922,6 +933,7 @@ const AdminExams: React.FC = () => {
     (viewMode === 'archived' && (attemptFilter !== 'all' || sortOrder !== 'created_desc'));
 
   const resetFilters = () => {
+    setOpenMenuExamId(null);
     debouncedSearchRef.current = '';
     setSearch('');
     setDebouncedSearch('');
@@ -981,7 +993,7 @@ const AdminExams: React.FC = () => {
 
   return (
     <AdminLayout>
-      <div className="flex flex-col gap-5">
+      <div className="qc-exm-page flex flex-col gap-5">
         {toast && (
           <div className="fixed top-4 right-4 z-50 w-[calc(100vw-2rem)] sm:w-96">
             <Toast
@@ -1010,19 +1022,15 @@ const AdminExams: React.FC = () => {
               type="button"
               onClick={() => void refresh()}
               disabled={loading}
-              className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 bg-surface-card border border-surface-border hover:bg-surface-muted text-slate-700 text-xs sm:text-sm font-semibold rounded-xl transition-colors shadow-sm disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="qc-exm-btn inline-flex items-center justify-center gap-2 px-3.5 py-2.5 bg-surface-card border border-surface-border hover:bg-surface-muted text-slate-700 text-xs sm:text-sm font-semibold rounded-xl shadow-sm disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
-              <RefreshCw
-                size={15}
-                className={loading ? 'animate-spin' : ''}
-                aria-hidden="true"
-              />
+              <RefreshCircleIcon size={18} spinning={loading} />
               <span>Làm mới</span>
             </button>
             <button
               type="button"
               onClick={() => navigate('/admin/chatbot')}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-surface-card border border-teal-200 hover:bg-teal-50 text-teal-800 text-xs sm:text-sm font-bold rounded-xl transition-colors shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
+              className="qc-exm-btn inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-surface-card border border-teal-200 hover:bg-teal-50 text-teal-800 text-xs sm:text-sm font-bold rounded-xl shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-500/40"
             >
               <Sparkles size={16} className="text-teal-600" aria-hidden="true" />
               <span>Soạn đề với AI</span>
@@ -1030,7 +1038,7 @@ const AdminExams: React.FC = () => {
             <button
               type="button"
               onClick={openCreate}
-              className="inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 bg-primary hover:bg-primary-dark text-white text-xs sm:text-sm font-bold rounded-xl transition-colors shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="qc-exm-btn inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 bg-primary hover:bg-primary-dark text-white text-xs sm:text-sm font-bold rounded-xl shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               <Plus size={16} aria-hidden="true" />
               <span>Tạo đề mới</span>
@@ -1077,10 +1085,9 @@ const AdminExams: React.FC = () => {
               <label htmlFor={searchInputId} className="sr-only">
                 Tìm kiếm đề thi theo tên hoặc danh mục
               </label>
-              <Search
-                size={16}
-                aria-hidden="true"
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+              <SearchMagnifierIcon
+                size={18}
+                className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               />
               <input
                 id={searchInputId}
@@ -1094,7 +1101,7 @@ const AdminExams: React.FC = () => {
                 onChange={(e) => {
                   setSearch(e.target.value);
                 }}
-                className="w-full pl-10 pr-9 py-2.5 border border-surface-border rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 bg-surface-bg transition-all"
+                className="qc-exm-control w-full pl-10 pr-9 py-2.5 border border-surface-border rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:bg-surface-card focus:outline-none focus:border-primary bg-surface-bg"
               />
               {search.length > 0 && (
                 <button
@@ -1121,7 +1128,7 @@ const AdminExams: React.FC = () => {
                   setCategoryFilter(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="px-3 py-2 border border-surface-border rounded-xl text-xs font-semibold text-slate-800 bg-surface-bg focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 cursor-pointer"
+                className="qc-exm-control px-3 py-2 border border-surface-border rounded-xl text-xs font-semibold text-slate-800 bg-surface-bg focus:bg-surface-card focus:outline-none focus:border-primary cursor-pointer"
               >
                 <option value="All">Tất cả danh mục</option>
                 {allKnownCategories.map((c) => (
@@ -1138,7 +1145,7 @@ const AdminExams: React.FC = () => {
                   setLevelFilter(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="px-3 py-2 border border-surface-border rounded-xl text-xs font-semibold text-slate-800 bg-surface-bg focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 cursor-pointer"
+                className="qc-exm-control px-3 py-2 border border-surface-border rounded-xl text-xs font-semibold text-slate-800 bg-surface-bg focus:bg-surface-card focus:outline-none focus:border-primary cursor-pointer"
               >
                 <option value="All">Tất cả cấp độ</option>
                 {LEVELS.map((lvl) => (
@@ -1157,7 +1164,7 @@ const AdminExams: React.FC = () => {
                       setAttemptFilter(e.target.value as typeof attemptFilter);
                       setCurrentPage(1);
                     }}
-                    className="px-3 py-2 border border-surface-border rounded-xl text-xs font-semibold text-slate-800 bg-surface-bg focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 cursor-pointer"
+                    className="qc-exm-control px-3 py-2 border border-surface-border rounded-xl text-xs font-semibold text-slate-800 bg-surface-bg focus:bg-surface-card focus:outline-none focus:border-primary cursor-pointer"
                   >
                     <option value="all">Tất cả lượt thi</option>
                     <option value="none">Chưa có lượt thi (0 lượt)</option>
@@ -1171,7 +1178,7 @@ const AdminExams: React.FC = () => {
                       setSortOrder(e.target.value as typeof sortOrder);
                       setCurrentPage(1);
                     }}
-                    className="px-3 py-2 border border-surface-border rounded-xl text-xs font-semibold text-slate-800 bg-surface-bg focus:bg-surface-card focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20 cursor-pointer"
+                    className="qc-exm-control px-3 py-2 border border-surface-border rounded-xl text-xs font-semibold text-slate-800 bg-surface-bg focus:bg-surface-card focus:outline-none focus:border-primary cursor-pointer"
                   >
                     <option value="created_desc">Mới nhất</option>
                     <option value="created_asc">Cũ nhất</option>
@@ -1240,9 +1247,36 @@ const AdminExams: React.FC = () => {
         {/* Exam Cards List */}
         <div className="flex flex-col gap-3">
           {loading ? (
-            <div className="flex flex-col items-center justify-center py-14 gap-3 bg-surface-card border border-surface-border rounded-2xl text-slate-600">
-              <Loader2 size={24} className="animate-spin text-primary" aria-hidden="true" />
-              <span className="text-sm font-medium">Đang tải danh sách đề thi...</span>
+            <div role="status" aria-label="Đang tải danh sách đề thi" className="flex flex-col gap-3">
+              <span className="sr-only">Đang tải danh sách đề thi...</span>
+              {[0, 1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  aria-hidden="true"
+                  className="p-4 sm:p-5 border border-surface-border rounded-2xl bg-surface-card shadow-sm"
+                >
+                  <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+                    <div className="flex-1 min-w-0 space-y-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <div className="qc-exm-skeleton h-5 w-52 sm:w-72 rounded-lg" />
+                        <div className="qc-exm-skeleton h-5 w-20 rounded-full" />
+                      </div>
+                      <div className="qc-exm-skeleton h-3.5 w-3/4 max-w-md rounded-md" />
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <div className="qc-exm-skeleton h-5 w-20 rounded-full" />
+                        <div className="qc-exm-skeleton h-5 w-20 rounded-full" />
+                        <div className="qc-exm-skeleton h-5 w-16 rounded-full" />
+                        <div className="qc-exm-skeleton h-4 w-24 rounded-md" />
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 pt-2 xl:pt-0 border-t xl:border-t-0 border-surface-border">
+                      <div className="qc-exm-skeleton h-9 w-24 rounded-xl" />
+                      <div className="qc-exm-skeleton h-9 w-24 rounded-xl" />
+                      <div className="qc-exm-skeleton h-9 w-9 rounded-xl" />
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
           ) : loadError ? (
             <div
@@ -1293,16 +1327,191 @@ const AdminExams: React.FC = () => {
             <>
               {exams.map((exam) => {
                 const qCount = exam.questionCount ?? 0;
+                const hasKnownAttemptCount = typeof exam.attemptCount === 'number';
                 const attempts = exam.attemptCount ?? 0;
                 const hasAttempts = attempts > 0;
                 const hasValidQuestionCount =
                   qCount >= MIN_QUESTION_COUNT && qCount <= MAX_QUESTION_COUNT;
+                const hasValidTimeLimit =
+                  exam.timeLimit >= MIN_TIME_LIMIT && exam.timeLimit <= MAX_TIME_LIMIT;
+                const isDraftReadyForApproval =
+                  exam.status === 'Draft' && hasValidQuestionCount && hasValidTimeLimit;
+
+                const resolvedStatus: 'Draft' | 'Published' | 'Archived' =
+                  exam.status === 'Published'
+                    ? 'Published'
+                    : exam.status === 'Archived'
+                      ? 'Archived'
+                      : 'Draft';
+
+                let approveBadge: ExamActionMenuBadge | undefined;
+                if (exam.status === 'Draft') {
+                  if (isDraftReadyForApproval) {
+                    approveBadge = { label: 'Sẵn sàng', tone: 'success' };
+                  } else if (qCount < MIN_QUESTION_COUNT) {
+                    approveBadge = {
+                      label: `Thiếu ${MIN_QUESTION_COUNT - qCount} câu`,
+                      tone: 'warning',
+                    };
+                  } else if (qCount > MAX_QUESTION_COUNT) {
+                    approveBadge = {
+                      label: `Vượt ${qCount - MAX_QUESTION_COUNT} câu`,
+                      tone: 'warning',
+                    };
+                  } else {
+                    approveBadge = { label: 'Sai thời lượng', tone: 'warning' };
+                  }
+                }
+
                 const cleanTitle = stripCreatedByAI(exam.title);
+                const isExporting = exportingId === exam.examId;
+                const isMenuOpen = openMenuExamId === exam.examId;
+
+                const menuItems: ExamActionMenuItem[] = [];
+                const dangerItems: ExamActionMenuItem[] = [];
+                let menuFooterNote: string | undefined;
+
+                if (exam.status === 'Draft') {
+                  menuItems.push(
+                    {
+                      id: 'approve',
+                      label: 'Duyệt & đăng',
+                      description: isDraftReadyForApproval
+                        ? 'Xuất bản đề thi cho học viên'
+                        : 'Kiểm tra điều kiện trước khi đăng',
+                      icon: <CheckCircle2 size={14} />,
+                      tone: 'primary',
+                      badge: approveBadge,
+                      onSelect: () => {
+                        setApproveAccessMode(exam.accessMode === 'Assigned' ? 'Assigned' : 'Public');
+                        setApproveTarget(exam);
+                      },
+                    },
+                    {
+                      id: 'edit',
+                      label: 'Chỉnh sửa',
+                      description: 'Cập nhật thông tin & cấu hình đề',
+                      icon: <EditPencilIcon size={20} />,
+                      plainIcon: true,
+                      onSelect: () => openEdit(exam),
+                    },
+                    {
+                      id: 'export',
+                      label: isExporting ? 'Đang tải xuống...' : 'Tải xuống Excel',
+                      description: 'Xuất danh sách câu hỏi (.xlsx)',
+                      icon: isExporting ? (
+                        <Loader2 size={15} className="animate-spin text-emerald-600" />
+                      ) : (
+                        <DownloadCircleIcon size={20} />
+                      ),
+                      plainIcon: true,
+                      disabled: exportingId !== null,
+                      onSelect: () => void handleExportExam(exam.examId, exam.title),
+                    },
+                    {
+                      id: 'archive',
+                      label: 'Lưu trữ',
+                      description: 'Chuyển vào Kho lưu trữ',
+                      icon: <ArchiveBoxIcon size={20} />,
+                      plainIcon: true,
+                      tone: 'warning',
+                      onSelect: () => setArchiveTarget(exam),
+                    }
+                  );
+                } else if (exam.status === 'Published') {
+                  menuItems.push(
+                    {
+                      id: 'edit',
+                      label: 'Chỉnh sửa',
+                      description: 'Cập nhật thông tin & hiển thị',
+                      icon: <EditPencilIcon size={20} />,
+                      plainIcon: true,
+                      onSelect: () => openEdit(exam),
+                    },
+                    {
+                      id: 'export',
+                      label: isExporting ? 'Đang tải xuống...' : 'Tải xuống Excel',
+                      description: 'Xuất danh sách câu hỏi (.xlsx)',
+                      icon: isExporting ? (
+                        <Loader2 size={15} className="animate-spin text-emerald-600" />
+                      ) : (
+                        <DownloadCircleIcon size={20} />
+                      ),
+                      plainIcon: true,
+                      disabled: exportingId !== null,
+                      onSelect: () => void handleExportExam(exam.examId, exam.title),
+                    },
+                    {
+                      id: 'archive',
+                      label: 'Lưu trữ',
+                      description: 'Ẩn khỏi học viên, giữ lịch sử',
+                      icon: <ArchiveBoxIcon size={20} />,
+                      plainIcon: true,
+                      tone: 'warning',
+                      onSelect: () => setArchiveTarget(exam),
+                    }
+                  );
+                } else if (exam.status === 'Archived') {
+                  menuItems.push(
+                    {
+                      id: 'restore',
+                      label: 'Khôi phục về Bản nháp',
+                      description: 'Đưa lại vào danh sách hoạt động',
+                      icon: <RotateCcw size={14} />,
+                      tone: 'info',
+                      onSelect: () => setRestoreTarget(exam),
+                    },
+                    {
+                      id: 'export',
+                      label: isExporting ? 'Đang tải xuống...' : 'Tải xuống Excel',
+                      description: 'Xuất danh sách câu hỏi (.xlsx)',
+                      icon: isExporting ? (
+                        <Loader2 size={15} className="animate-spin text-emerald-600" />
+                      ) : (
+                        <DownloadCircleIcon size={20} />
+                      ),
+                      plainIcon: true,
+                      disabled: exportingId !== null,
+                      onSelect: () => void handleExportExam(exam.examId, exam.title),
+                    }
+                  );
+                }
+
+                if (!hasAttempts) {
+                  dangerItems.push({
+                    id: 'delete',
+                    label: exam.status === 'Archived' ? 'Xóa vĩnh viễn' : 'Xóa đề thi',
+                    description: 'Đề chưa có lượt thi nào',
+                    icon: <DeleteTrashIcon size={20} />,
+                    plainIcon: true,
+                    tone: 'danger',
+                    onSelect: () => setDeleteTarget(exam),
+                  });
+                } else if (hasKnownAttemptCount) {
+                  dangerItems.push({
+                    id: 'delete',
+                    label: exam.status === 'Archived' ? 'Xóa vĩnh viễn' : 'Xóa đề thi',
+                    description: `Đã có ${attempts} lượt thi — dùng Lưu trữ`,
+                    icon: <DeleteTrashIcon size={20} />,
+                    plainIcon: true,
+                    trailingIcon: <MenuItemLockIcon size={13} />,
+                    tone: 'danger',
+                    disabled: true,
+                    onSelect: () => {},
+                  });
+                } else {
+                  menuFooterNote =
+                    exam.status === 'Archived'
+                      ? `Đã có ${attempts} lượt thi · Không thể xóa để bảo toàn lịch sử.`
+                      : `Đã có ${attempts} lượt thi · Không thể xóa, hãy dùng Lưu trữ.`;
+                }
 
                 return (
                   <article
                     key={exam.examId}
-                    className="p-4 sm:p-5 border border-surface-border rounded-2xl bg-surface-card shadow-sm hover:border-primary/35 transition-all"
+                    className={`qc-exm-card p-4 sm:p-5 border border-surface-border rounded-2xl bg-surface-card shadow-sm ${
+                      isMenuOpen ? 'is-menu-open' : ''
+                    }`}
                   >
                     <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
                       {/* Left Info Zone */}
@@ -1320,8 +1529,13 @@ const AdminExams: React.FC = () => {
                                   : 'Draft'
                             }
                             dot
+                            className="qc-exm-badge"
                           />
-                          {isAICreated(exam) && <Badge variant="ai">AI</Badge>}
+                          {isAICreated(exam) && (
+                            <Badge variant="ai" className="qc-exm-badge">
+                              AI
+                            </Badge>
+                          )}
                         </div>
 
                         {exam.description && (
@@ -1332,21 +1546,29 @@ const AdminExams: React.FC = () => {
 
                         {/* Scannable Spec Pills */}
                         <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
-                          <Badge variant="primary">{exam.category || 'Chung'}</Badge>
-                          <Badge status={exam.accessMode === 'Assigned' ? 'Assigned' : 'Public'} />
+                          <Badge variant="primary" className="qc-exm-badge">
+                            {exam.category || 'Chung'}
+                          </Badge>
+                          <Badge
+                            status={exam.accessMode === 'Assigned' ? 'Assigned' : 'Public'}
+                            className="qc-exm-badge"
+                          />
                           {exam.accessMode === 'Assigned' && (exam.activeAssignmentCount ?? 0) > 0 && (
-                            <Badge variant="info">
+                            <Badge variant="info" className="qc-exm-badge">
                               {exam.activeAssignmentCount} đợt giao
                             </Badge>
                           )}
                           <span
-                            className={`px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${getLevelBadgeStyle(
+                            className={`qc-exm-badge px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${getLevelBadgeStyle(
                               exam.level
                             )}`}
                           >
                             {exam.level}
                           </span>
-                          <Badge variant={hasValidQuestionCount ? 'info' : 'danger'}>
+                          <Badge
+                            variant={hasValidQuestionCount ? 'info' : 'danger'}
+                            className="qc-exm-badge"
+                          >
                             {hasValidQuestionCount
                               ? `${qCount} câu`
                               : qCount > MAX_QUESTION_COUNT
@@ -1401,116 +1623,47 @@ const AdminExams: React.FC = () => {
                         )}
                       </div>
 
-                      {/* Right Action Zone: Primary labeled buttons + Secondary icon group */}
-                      <div className="flex flex-wrap items-center justify-between xl:justify-end gap-2 shrink-0 pt-2 xl:pt-0 border-t xl:border-t-0 border-surface-border">
-                        <div className="flex items-center gap-2">
-                          {exam.status !== 'Archived' && (
-                            <button
-                              type="button"
-                              onClick={() => openManage(exam)}
-                              aria-label={`Quản lý câu hỏi cho đề ${cleanTitle}`}
-                              className="h-9 px-3 rounded-xl border border-primary/25 bg-primary-light/60 text-primary-dark text-xs font-bold inline-flex items-center gap-1.5 hover:bg-primary hover:text-white hover:border-primary transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                            >
-                              <ListChecks size={15} aria-hidden="true" />
-                              <span>Câu hỏi</span>
-                            </button>
-                          )}
-
-                          {exam.status === 'Draft' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setApproveAccessMode(exam.accessMode === 'Assigned' ? 'Assigned' : 'Public');
-                                setApproveTarget(exam);
-                              }}
-                              aria-label={`Duyệt và đăng đề ${cleanTitle}`}
-                              className="h-9 px-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
-                            >
-                              <CheckCircle2 size={14} aria-hidden="true" />
-                              <span>Duyệt</span>
-                            </button>
-                          )}
-
-                          {exam.status === 'Published' && (
-                            <button
-                              type="button"
-                              onClick={() => setAssigningExam(exam)}
-                              aria-label={`Giao đề ${cleanTitle}`}
-                              className="h-9 px-3 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
-                            >
-                              <CalendarClock size={14} aria-hidden="true" />
-                              <span>Giao đề</span>
-                            </button>
-                          )}
-
-                          {exam.status === 'Archived' && (
-                            <button
-                              type="button"
-                              onClick={() => setRestoreTarget(exam)}
-                              aria-label={`Khôi phục đề ${cleanTitle} về Bản nháp`}
-                              className="h-9 px-3 rounded-xl border border-blue-200 bg-blue-50 text-blue-700 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-blue-600 hover:text-white hover:border-blue-600 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
-                            >
-                              <RotateCcw size={14} aria-hidden="true" />
-                              <span>Khôi phục</span>
-                            </button>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5 xl:pl-2 xl:border-l border-surface-border">
-                          {exam.status !== 'Archived' && (
-                            <button
-                              type="button"
-                              onClick={() => openEdit(exam)}
-                              aria-label={`Chỉnh sửa đề ${cleanTitle}`}
-                              title="Sửa thông tin"
-                              className="w-9 h-9 rounded-xl border border-surface-border bg-surface-card flex items-center justify-center text-slate-600 hover:border-blue-500 hover:text-blue-700 hover:bg-blue-50/60 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
-                            >
-                              <Pencil size={15} aria-hidden="true" />
-                            </button>
-                          )}
-
+                      {/* Right Action Zone: Max 2 primary actions + Overflow Menu */}
+                      <div className="flex items-center justify-end gap-2 shrink-0 pt-2.5 xl:pt-0 border-t xl:border-t-0 border-surface-border">
+                        {exam.status !== 'Archived' && (
                           <button
                             type="button"
-                            disabled={exportingId === exam.examId}
-                            onClick={() => void handleExportExam(exam.examId, exam.title)}
-                            aria-label={`Xuất Excel đề ${cleanTitle}`}
-                            title="Xuất Excel đề thi"
-                            className="w-9 h-9 rounded-xl border border-surface-border bg-surface-card flex items-center justify-center text-slate-600 hover:border-primary hover:text-primary hover:bg-primary-light/50 disabled:opacity-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                            onClick={() => openManage(exam)}
+                            aria-label={`Quản lý câu hỏi cho đề ${cleanTitle}`}
+                            title="Xem và quản lý câu hỏi của đề thi"
+                            className="qc-exm-btn qc-exm-btn-primary-soft h-9 px-3.5 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                           >
-                            {exportingId === exam.examId ? (
-                              <Loader2 size={15} className="animate-spin text-primary" aria-hidden="true" />
-                            ) : (
-                              <Download size={15} aria-hidden="true" />
-                            )}
+                            <ListChecks size={15} aria-hidden="true" />
+                            <span>Câu hỏi</span>
                           </button>
+                        )}
 
-                          {exam.status !== 'Archived' && (
-                            <button
-                              type="button"
-                              onClick={() => setArchiveTarget(exam)}
-                              aria-label={`Lưu trữ đề ${cleanTitle}`}
-                              title="Chuyển vào Kho lưu trữ"
-                              className="w-9 h-9 rounded-xl border border-surface-border bg-surface-card flex items-center justify-center text-slate-600 hover:border-amber-400 hover:text-amber-700 hover:bg-amber-50/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/40"
-                            >
-                              <Archive size={15} aria-hidden="true" />
-                            </button>
-                          )}
-
+                        {exam.status === 'Published' && (
                           <button
                             type="button"
-                            disabled={hasAttempts}
-                            onClick={() => setDeleteTarget(exam)}
-                            aria-label={`Xóa đề ${cleanTitle}`}
-                            title={
-                              hasAttempts
-                                ? `Không thể xóa đề đã có ${attempts} lượt thi. Hãy dùng Lưu trữ.`
-                                : 'Xóa đề thi'
-                            }
-                            className="w-9 h-9 rounded-xl border border-surface-border bg-surface-card flex items-center justify-center text-slate-600 hover:border-red-400 hover:text-red-600 hover:bg-red-50/70 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
+                            onClick={() => setAssigningExam(exam)}
+                            aria-label={`Giao đề ${cleanTitle}`}
+                            title="Giao đề thi cho nhóm hoặc học viên"
+                            className="qc-exm-btn qc-exm-btn-indigo-soft h-9 px-3.5 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
                           >
-                            <Trash2 size={15} aria-hidden="true" />
+                            <CalendarClock size={14} aria-hidden="true" />
+                            <span>Giao đề</span>
                           </button>
-                        </div>
+                        )}
+
+                        <ExamActionMenu
+                          examTitle={cleanTitle}
+                          examStatus={resolvedStatus}
+                          isOpen={isMenuOpen}
+                          onOpenChange={(nextOpen) =>
+                            setOpenMenuExamId(nextOpen ? exam.examId : null)
+                          }
+                          items={menuItems}
+                          dangerItems={dangerItems}
+                          footerNote={menuFooterNote}
+                          readyIndicator={isDraftReadyForApproval}
+                          busy={isExporting}
+                        />
                       </div>
                     </div>
                   </article>
@@ -1527,9 +1680,12 @@ const AdminExams: React.FC = () => {
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        onClick={() => {
+                          setOpenMenuExamId(null);
+                          setCurrentPage((p) => Math.max(1, p - 1));
+                        }}
                         disabled={currentPage <= 1}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-surface-border bg-surface-bg text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                        className="qc-exm-btn inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-surface-border bg-surface-bg text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <ChevronLeft size={14} aria-hidden="true" />
                         Trước
@@ -1539,9 +1695,12 @@ const AdminExams: React.FC = () => {
                       </span>
                       <button
                         type="button"
-                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                        onClick={() => {
+                          setOpenMenuExamId(null);
+                          setCurrentPage((p) => Math.min(totalPages, p + 1));
+                        }}
                         disabled={currentPage >= totalPages}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-surface-border bg-surface-bg text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                        className="qc-exm-btn inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-surface-border bg-surface-bg text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         Sau
                         <ChevronRight size={14} aria-hidden="true" />
@@ -1819,8 +1978,8 @@ const AdminExams: React.FC = () => {
                 </select>
                 {editExam.status !== 'Published' && (
                   <p className="text-[11px] text-slate-500 mt-1">
-                    Để xuất bản công khai, hãy đảm bảo đề ở Bản nháp có đủ {MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT} câu và dùng nút{' '}
-                    <strong>Duyệt</strong> ngoài danh sách.
+                    Để xuất bản công khai, hãy đảm bảo đề ở Bản nháp có đủ {MIN_QUESTION_COUNT}–{MAX_QUESTION_COUNT} câu và dùng thao tác{' '}
+                    <strong>Duyệt &amp; đăng</strong> trong menu (⋯) của đề thi.
                   </p>
                 )}
               </>
@@ -2066,16 +2225,15 @@ const AdminExams: React.FC = () => {
                     <label htmlFor={qSearchInputId} className="sr-only">
                       Tìm câu hỏi trong đề
                     </label>
-                    <Search
-                      aria-hidden="true"
-                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
-                      size={14}
+                    <SearchMagnifierIcon
+                      className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      size={16}
                     />
                     <input
                       id={qSearchInputId}
                       type="text"
                       placeholder="Tìm trong đề..."
-                      className="w-full pl-8 pr-3 py-2 bg-surface-card border border-surface-border rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
+                      className="w-full pl-9 pr-3 py-2 bg-surface-card border border-surface-border rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20"
                       value={qSearch}
                       onChange={(e) => setQSearch(e.target.value)}
                     />
@@ -2254,16 +2412,15 @@ const AdminExams: React.FC = () => {
                       <label htmlFor={bSearchInputId} className="sr-only">
                         Tìm câu hỏi trong ngân hàng
                       </label>
-                      <Search
-                        aria-hidden="true"
-                        className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
-                        size={14}
+                      <SearchMagnifierIcon
+                        className="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                        size={16}
                       />
                       <input
                         id={bSearchInputId}
                         type="text"
                         placeholder="Tìm theo nội dung hoặc đáp án..."
-                        className="w-full pl-8 pr-3 py-2 bg-surface-card border border-surface-border rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
+                        className="w-full pl-9 pr-3 py-2 bg-surface-card border border-surface-border rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
                         value={bSearch}
                         onChange={(e) => setBSearch(e.target.value)}
                       />

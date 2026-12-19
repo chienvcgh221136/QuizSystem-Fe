@@ -281,17 +281,17 @@ const UserChatbot: React.FC = () => {
 
   const quickPrompts = activeResultId
     ? [
-        'Phân tích bài thi này giúp mình',
-        'Giải thích các câu sai ở bài này',
-        'Phân tích điểm yếu của mình',
-        'Đố lại 1 câu từng sai',
-      ]
+      'Phân tích bài thi này giúp mình',
+      'Giải thích các câu sai ở bài này',
+      'Phân tích điểm yếu của mình',
+      'Đố lại 1 câu từng sai',
+    ]
     : [
-        'Phân tích điểm yếu của mình',
-        'Giải thích các câu sai gần nhất',
-        'Đố lại 1 câu từng sai',
-        'Gợi ý đề thi phù hợp',
-      ];
+      'Phân tích điểm yếu của mình',
+      'Giải thích các câu sai gần nhất',
+      'Đố lại 1 câu từng sai',
+      'Gợi ý đề thi phù hợp',
+    ];
 
   const clearSyncTimers = useCallback(() => {
     syncTimersRef.current.forEach((id) => window.clearTimeout(id));
@@ -1362,9 +1362,8 @@ const UserChatbot: React.FC = () => {
         aria-label="Lên đầu trang"
         title="Lên đầu trang"
         style={{ '--p': scrollProgress.toFixed(3) } as React.CSSProperties}
-        className={`qc-u450-top focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
-          !showScrollTop ? 'is-hide' : ''
-        } ${isFlyTop ? 'is-fly' : ''}`}
+        className={`qc-u450-top focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${!showScrollTop ? 'is-hide' : ''
+          } ${isFlyTop ? 'is-fly' : ''}`}
       >
         <svg className="qc-rg" viewBox="0 0 44 44" aria-hidden="true">
           <circle className="qc-tr" cx="22" cy="22" r="19.5" />
@@ -1479,148 +1478,146 @@ const UserChatbot: React.FC = () => {
             {messages.map((msg, i) => {
               const isLastUserMsg = i === lastUserMsgIdx;
               return (
-              <div
-                key={i}
-                className={`flex gap-2 max-w-[88%] sm:max-w-[85%] ${
-                  msg.role === 'user' ? 'ml-auto flex-row-reverse' : ''
-                }`}
-              >
-                {msg.role === 'ai' ? (
-                  <div
-                    aria-hidden="true"
-                    className="w-7 h-7 rounded-full bg-primary-light text-primary flex items-center justify-center shrink-0 mt-0.5"
-                  >
-                    <Bot size={14} />
-                  </div>
-                ) : (
-                  <div
-                    aria-hidden="true"
-                    className="w-7 h-7 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center shrink-0 mt-0.5"
-                  >
-                    <UserIcon size={14} />
-                  </div>
-                )}
-                <div className={msg.role === 'user' ? 'flex flex-col items-end min-w-0' : 'contents'}>
-                  <div
-                    className={`group/msg relative px-3.5 py-2.5 text-[13px] leading-relaxed min-w-0 break-words ${
-                      msg.role === 'user'
-                        ? 'qc-u450-bb-me rounded-[14px_4px_14px_14px] bg-primary text-white shadow-sm'
-                        : 'rounded-[4px_14px_14px_14px] bg-surface-card border border-surface-border text-slate-800 shadow-sm'
+                <div
+                  key={i}
+                  className={`flex gap-2 max-w-[88%] sm:max-w-[85%] ${msg.role === 'user' ? 'ml-auto flex-row-reverse' : ''
                     }`}
-                  >
-                    {msg.role === 'user' ? (
-                      <span className="whitespace-pre-wrap break-words">{msg.text}</span>
-                    ) : (() => {
-                      const isContinuingThis =
-                        sending &&
-                        continuingMessageId !== null &&
-                        msg.messageId === continuingMessageId;
-                      const displayText = isContinuingThis ? continuingStreamText : msg.text;
-                      const hasDisplayText = displayText.trim().length > 0;
-                      return (
-                      <>
-                        {hasDisplayText && renderAiMessageText(displayText, isContinuingThis)}
-                        {isContinuingThis && (
-                          <span
-                            aria-hidden="true"
-                            className="inline-block w-1.5 h-3.5 bg-primary/70 ml-1 align-middle animate-pulse rounded-sm"
-                          />
-                        )}
-                        {!isContinuingThis && msg.status === 'incomplete' && (
-                          <div
-                            role="status"
-                            className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50/90 px-2.5 py-2 text-[12px] text-amber-950 space-y-1.5"
-                          >
-                            <div className="flex items-start gap-1.5 font-medium">
-                              <AlertTriangle
-                                size={14}
-                                className="shrink-0 mt-0.5 text-amber-700"
-                                aria-hidden="true"
-                              />
-                              <div className="min-w-0 flex-1">
-                                <span>{getIncompleteReasonLabel(msg.reason)}</span>
-                                {typeof msg.continueCount === 'number' &&
-                                  msg.continueCount > 0 &&
-                                  typeof msg.maxContinueCount === 'number' && (
-                                    <span className="ml-1 text-[11px] text-amber-800">
-                                      (Đã tiếp tục {msg.continueCount}/{msg.maxContinueCount} lần)
-                                    </span>
-                                  )}
-                              </div>
-                            </div>
-                            {msg.imageRestored === false && (
-                              <p className="text-[11px] text-amber-800 pl-5">
-                                Không khôi phục được hình ảnh gốc; AI tiếp tục trả lời dựa trên ngữ cảnh chữ.
-                              </p>
-                            )}
-                            {msg.canContinue && typeof msg.messageId === 'number' ? (
-                              <div className="pl-5 pt-0.5">
-                                <button
-                                  type="button"
-                                  disabled={sending || clearing}
-                                  onClick={() => void continueTutorMessage(i, msg)}
-                                  className="inline-flex items-center gap-1.5 min-h-[30px] px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11.5px] font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600/50"
-                                >
-                                  <span>Tiếp tục trả lời</span>
-                                  <ArrowRight size={13} aria-hidden="true" />
-                                </button>
-                              </div>
-                            ) : typeof msg.messageId === 'number' && !msg.canContinue ? (
-                              <p className="text-[11px] text-amber-800 pl-5">
-                                Đã đạt giới hạn tiếp tục cho câu trả lời này. Bạn có thể đặt câu hỏi mới để đi sâu hơn.
-                              </p>
-                            ) : null}
-                          </div>
-                        )}
-                        {!isContinuingThis && msg.errorBanner && (
-                          <div
-                            role="alert"
-                            className="mt-2 first:mt-0 flex items-start gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-[12px] text-red-800"
-                          >
-                            <AlertCircle
-                              size={14}
-                              className="shrink-0 mt-0.5 text-red-600"
-                              aria-hidden="true"
-                            />
-                            <span className="font-medium break-words">{msg.errorBanner}</span>
-                          </div>
-                        )}
-                        {!isContinuingThis && i > 0 && hasDisplayText && (
-                          <div className="mt-1.5 pt-1 border-t border-slate-100 flex justify-end">
-                            <button
-                              type="button"
-                              onClick={() => void handleCopyMessage(msg.text, i)}
-                              aria-label="Sao chép câu trả lời"
-                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-primary transition-colors"
-                            >
-                              {copiedIdx === i ? (
-                                <>
-                                  <Check size={12} className="text-emerald-600" aria-hidden="true" />
-                                  <span className="text-emerald-600">Đã sao chép</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy size={12} aria-hidden="true" />
-                                  <span>Sao chép</span>
-                                </>
-                              )}
-                            </button>
-                          </div>
-                        )}
-                      </>
-                      );
-                    })()}
-                  </div>
-                  {isLastUserMsg && sendStatus && (
-                    <div className={`qc-u005-st ${sendStatus === 'sent' ? 'is-ok' : ''}`}>
-                      <span>{sendStatus === 'sent' ? 'Đã gửi' : 'Đang gửi'}</span>
-                      <svg viewBox="0 0 16 10" aria-hidden="true">
-                        <path d="M1 5.5 4 8.5 9.5 2M7 8.5 15 1" />
-                      </svg>
+                >
+                  {msg.role === 'ai' ? (
+                    <div
+                      aria-hidden="true"
+                      className="w-7 h-7 rounded-full bg-primary-light text-primary flex items-center justify-center shrink-0 mt-0.5"
+                    >
+                      <Bot size={14} />
+                    </div>
+                  ) : (
+                    <div
+                      aria-hidden="true"
+                      className="w-7 h-7 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center shrink-0 mt-0.5"
+                    >
+                      <UserIcon size={14} />
                     </div>
                   )}
+                  <div className={msg.role === 'user' ? 'flex flex-col items-end min-w-0' : 'contents'}>
+                    <div
+                      className={`group/msg relative px-3.5 py-2.5 text-[13px] leading-relaxed min-w-0 break-words ${msg.role === 'user'
+                        ? 'qc-u450-bb-me rounded-[14px_4px_14px_14px] bg-primary text-white shadow-sm'
+                        : 'rounded-[4px_14px_14px_14px] bg-surface-card border border-surface-border text-slate-800 shadow-sm'
+                        }`}
+                    >
+                      {msg.role === 'user' ? (
+                        <span className="whitespace-pre-wrap break-words">{msg.text}</span>
+                      ) : (() => {
+                        const isContinuingThis =
+                          sending &&
+                          continuingMessageId !== null &&
+                          msg.messageId === continuingMessageId;
+                        const displayText = isContinuingThis ? continuingStreamText : msg.text;
+                        const hasDisplayText = displayText.trim().length > 0;
+                        return (
+                          <>
+                            {hasDisplayText && renderAiMessageText(displayText, isContinuingThis)}
+                            {isContinuingThis && (
+                              <span
+                                aria-hidden="true"
+                                className="inline-block w-1.5 h-3.5 bg-primary/70 ml-1 align-middle animate-pulse rounded-sm"
+                              />
+                            )}
+                            {!isContinuingThis && msg.status === 'incomplete' && (
+                              <div
+                                role="status"
+                                className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50/90 px-2.5 py-2 text-[12px] text-amber-950 space-y-1.5"
+                              >
+                                <div className="flex items-start gap-1.5 font-medium">
+                                  <AlertTriangle
+                                    size={14}
+                                    className="shrink-0 mt-0.5 text-amber-700"
+                                    aria-hidden="true"
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <span>{getIncompleteReasonLabel(msg.reason)}</span>
+                                    {typeof msg.continueCount === 'number' &&
+                                      msg.continueCount > 0 &&
+                                      typeof msg.maxContinueCount === 'number' && (
+                                        <span className="ml-1 text-[11px] text-amber-800">
+                                          (Đã tiếp tục {msg.continueCount}/{msg.maxContinueCount} lần)
+                                        </span>
+                                      )}
+                                  </div>
+                                </div>
+                                {msg.imageRestored === false && (
+                                  <p className="text-[11px] text-amber-800 pl-5">
+                                    Không khôi phục được hình ảnh gốc; AI tiếp tục trả lời dựa trên ngữ cảnh chữ.
+                                  </p>
+                                )}
+                                {msg.canContinue && typeof msg.messageId === 'number' ? (
+                                  <div className="pl-5 pt-0.5">
+                                    <button
+                                      type="button"
+                                      disabled={sending || clearing}
+                                      onClick={() => void continueTutorMessage(i, msg)}
+                                      className="inline-flex items-center gap-1.5 min-h-[30px] px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11.5px] font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600/50"
+                                    >
+                                      <span>Tiếp tục trả lời</span>
+                                      <ArrowRight size={13} aria-hidden="true" />
+                                    </button>
+                                  </div>
+                                ) : typeof msg.messageId === 'number' && !msg.canContinue ? (
+                                  <p className="text-[11px] text-amber-800 pl-5">
+                                    Đã đạt giới hạn tiếp tục cho câu trả lời này. Bạn có thể đặt câu hỏi mới để đi sâu hơn.
+                                  </p>
+                                ) : null}
+                              </div>
+                            )}
+                            {!isContinuingThis && msg.errorBanner && (
+                              <div
+                                role="alert"
+                                className="mt-2 first:mt-0 flex items-start gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-[12px] text-red-800"
+                              >
+                                <AlertCircle
+                                  size={14}
+                                  className="shrink-0 mt-0.5 text-red-600"
+                                  aria-hidden="true"
+                                />
+                                <span className="font-medium break-words">{msg.errorBanner}</span>
+                              </div>
+                            )}
+                            {!isContinuingThis && i > 0 && hasDisplayText && (
+                              <div className="mt-1.5 pt-1 border-t border-slate-100 flex justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyMessage(msg.text, i)}
+                                  aria-label="Sao chép câu trả lời"
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-primary transition-colors"
+                                >
+                                  {copiedIdx === i ? (
+                                    <>
+                                      <Check size={12} className="text-emerald-600" aria-hidden="true" />
+                                      <span className="text-emerald-600">Đã sao chép</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy size={12} aria-hidden="true" />
+                                      <span>Sao chép</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </div>
+                    {isLastUserMsg && sendStatus && (
+                      <div className={`qc-u005-st ${sendStatus === 'sent' ? 'is-ok' : ''}`}>
+                        <span>{sendStatus === 'sent' ? 'Đã gửi' : 'Đang gửi'}</span>
+                        <svg viewBox="0 0 16 10" aria-hidden="true">
+                          <path d="M1 5.5 4 8.5 9.5 2M7 8.5 15 1" />
+                        </svg>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
               );
             })}
 
