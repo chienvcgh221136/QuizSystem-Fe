@@ -11,6 +11,7 @@ import {
 } from '../../api/services';
 import { useAuth } from '../../context/auth-context';
 import { getSessionScopeFromToken } from '../../utils/authSession';
+import { useChatEnterSubmit } from '../../utils/useChatEnterSubmit';
 import {
   Bot,
   User as UserIcon,
@@ -258,7 +259,6 @@ const UserChatbot: React.FC = () => {
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const lastCompositionEndAtRef = useRef<number | null>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const sendBtnRef = useRef<HTMLButtonElement>(null);
@@ -1137,14 +1137,17 @@ const UserChatbot: React.FC = () => {
     inputRef.current?.focus({ preventScroll: true });
   };
 
-  const handleSend = () => {
+  const handleSend = (textOverride?: string) => {
     if (sending || clearing) return;
-    if (!input.trim()) {
+    const textToSend = textOverride ?? input;
+    if (!textToSend.trim()) {
       triggerComposerShake();
       return;
     }
-    void sendTutorMessage(input);
+    void sendTutorMessage(textToSend);
   };
+
+  const enterSubmitHandlers = useChatEnterSubmit((currentValue) => handleSend(currentValue));
 
   const handleStopStream = () => {
     userAbortedRef.current = true;
@@ -1737,22 +1740,9 @@ const UserChatbot: React.FC = () => {
                   placeholder="Hỏi bài AI... (Shift+Enter xuống dòng)"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  onCompositionEnd={(e) => {
-                    lastCompositionEndAtRef.current = e.timeStamp;
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      if (e.nativeEvent.isComposing) return;
-                      if (
-                        lastCompositionEndAtRef.current !== null &&
-                        Math.abs(e.timeStamp - lastCompositionEndAtRef.current) < 50
-                      ) {
-                        return;
-                      }
-                      e.currentTarget.form?.requestSubmit();
-                    }
-                  }}
+                  onCompositionEnd={enterSubmitHandlers.onCompositionEnd}
+                  onKeyDown={enterSubmitHandlers.onKeyDown}
+                  onBlur={enterSubmitHandlers.onBlur}
                 />
                 <button
                   ref={sendBtnRef}
