@@ -53,6 +53,7 @@ import {
 } from 'lucide-react';
 import { stripCreatedByAI } from '../../utils/strings';
 import { getImageUrl } from '../../utils/imageUrl';
+import { useChatEnterSubmit } from '../../utils/useChatEnterSubmit';
 import {
   ConfirmDialog,
   GliderTabs,
@@ -1208,7 +1209,12 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
     }
   };
 
-  const handleSend = () => void sendChatMessage(input || (attachedFile ? 'Tạo đề thi từ tài liệu đính kèm.' : ''));
+  const handleSend = (textOverride?: string) => {
+    const raw = textOverride ?? input;
+    void sendChatMessage(raw.trim() ? raw : (attachedFile ? 'Tạo đề thi từ tài liệu đính kèm.' : ''));
+  };
+
+  const enterSubmitHandlers = useChatEnterSubmit((currentValue) => handleSend(currentValue));
 
   const levelMixTotal = Math.max(0, levelMix.easy) + Math.max(0, levelMix.medium) + Math.max(0, levelMix.hard);
   const handleSendLevelMix = () => {
@@ -2118,12 +2124,9 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                 id={chatInputId}
                 value={input}
                 onChange={e => setInput(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleSend();
-                  }
-                }}
+                onCompositionEnd={enterSubmitHandlers.onCompositionEnd}
+                onKeyDown={enterSubmitHandlers.onKeyDown}
+                onBlur={enterSubmitHandlers.onBlur}
                 placeholder={attachedFile
                   ? 'Ghi thêm đáp án, level, hoặc yêu cầu... (Shift+Enter xuống dòng)'
                   : 'Gửi tin nhắn cho trợ lý AI... (Shift+Enter xuống dòng)'}
@@ -2133,7 +2136,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
               <button
                 type="button"
                 className="send-button-chat"
-                onClick={handleSend}
+                onClick={() => handleSend()}
                 disabled={sending || visionParsing || uploadingFile || (!input.trim() && !attachedFile)}
                 aria-label="Gửi tin nhắn"
                 title="Gửi tin nhắn"
