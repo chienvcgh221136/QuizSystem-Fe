@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import AdminLayout from '../../layouts/AdminLayout';
-import { questionsApi } from '../../api/services';
+import { questionsApi, type ForkQuestionPayload } from '../../api/services';
 import {
   PlusCircle,
   Edit2,
@@ -27,6 +27,7 @@ import {
   Columns2,
   Eye,
   PenLine,
+  Lock,
 } from 'lucide-react';
 import { getImageUrl } from '../../utils/imageUrl';
 import {
@@ -174,6 +175,12 @@ const AdminQuestions: React.FC = () => {
   const [customCategory, setCustomCategory] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  const [lockedForkCandidate, setLockedForkCandidate] = useState<{
+    sourceQuestionId: number;
+    requiresRetireConfirm: boolean;
+    forkError: string;
+  } | null>(null);
+  const [forking, setForking] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [imageUploadError, setImageUploadError] = useState('');
   const [isDraggingImage, setIsDraggingImage] = useState(false);
@@ -326,11 +333,94 @@ const AdminQuestions: React.FC = () => {
       );
     } catch (err) {
       console.error(err);
+      const axiosErr = err as { response?: { status?: number; data?: { code?: string; message?: string } } };
       const msg = getApiErrorMessage(err, 'Có lỗi xảy ra khi lưu câu hỏi.');
-      setFormError(msg);
-      showToastMessage(msg, 'error');
+      if (
+        editingQ &&
+        axiosErr?.response?.status === 409 &&
+        axiosErr?.response?.data?.code === 'QUESTION_LOCKED_BY_ATTEMPTS'
+      ) {
+        setLockedForkCandidate({
+          sourceQuestionId: editingQ.questionId,
+          requiresRetireConfirm: false,
+          forkError: '',
+        });
+        setFormError('');
+        showToastMessage(msg, 'warning');
+      } else {
+        setFormError(msg);
+        showToastMessage(msg, 'error');
+      }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleForkLockedQuestion = async (retireOriginal: boolean) => {
+    if (!lockedForkCandidate || forking) return;
+
+    const trimmedContent = form.content.trim();
+    const trimmedCategory = (useCustomCategory ? customCategory : form.category).trim();
+    const trimmedOptions = form.options.map((o) => o.trim());
+
+    if (!trimmedContent || !trimmedCategory || !trimmedOptions[0] || !trimmedOptions[1]) {
+      setLockedForkCandidate((prev) =>
+        prev
+          ? { ...prev, forkError: 'Vui lòng nhập đầy đủ nội dung câu hỏi, danh mục và ít nhất đáp án A, B.' }
+          : prev
+      );
+      return;
+    }
+
+    const payload: ForkQuestionPayload = {
+      content: trimmedContent,
+      category: trimmedCategory,
+      level: form.level,
+      optionA: trimmedOptions[0],
+      optionB: trimmedOptions[1],
+      optionC: trimmedOptions[2] || null,
+      optionD: trimmedOptions[3] || null,
+      correctOption: String.fromCharCode(65 + form.correctOption),
+      explanation: form.explanation,
+      scorePerQuestion: 1.0,
+      imageUrl: form.imageUrl,
+      retireOriginal,
+    };
+
+    setForking(true);
+    setLockedForkCandidate((prev) => (prev ? { ...prev, forkError: '' } : prev));
+    try {
+      const res = await questionsApi.fork(lockedForkCandidate.sourceQuestionId, payload);
+      setLockedForkCandidate(null);
+      setShowModal(false);
+      await fetchQuestions();
+      const r = await questionsApi.getCategories();
+      setCategories(Array.isArray(r.data) ? r.data : []);
+      showToastMessage(
+        res.data.retiredOriginal
+          ? `Đã tạo câu hỏi mới #${res.data.questionId} và ngừng dùng câu cũ ở ngân hàng (lịch sử đề cũ vẫn bảo toàn).`
+          : `Đã tạo câu hỏi mới #${res.data.questionId} trong ngân hàng (câu hỏi gốc được giữ nguyên).`,
+        'success'
+      );
+    } catch (err) {
+      console.error(err);
+      const axiosErr = err as { response?: { status?: number; data?: { code?: string; message?: string } } };
+      const code = axiosErr?.response?.data?.code;
+      const msg = getApiErrorMessage(err, 'Không thể tạo câu hỏi mới từ bản sửa.');
+      // Luôn giữ nguyên modal, dữ liệu form và lockedForkCandidate khi gặp 409
+      setLockedForkCandidate((prev) =>
+        prev
+          ? {
+              ...prev,
+              requiresRetireConfirm:
+                prev.requiresRetireConfirm || code === 'RETIRE_ORIGINAL_REQUIRED',
+              forkError: msg,
+            }
+          : prev
+      );
+      showToastMessage(msg, code === 'RETIRE_ORIGINAL_REQUIRED' ? 'warning' : 'error');
+    } finally {
+      setForking(false);
     }
   };
 
@@ -469,6 +559,7 @@ const AdminQuestions: React.FC = () => {
   const openEdit = (q: Question) => {
     setImageUploadError('');
     setFormError('');
+    setLockedForkCandidate(null);
     setActiveOptionIdx(0);
     setEditingQ(q);
     const normalizedCorrect = (q.correctOption || 'A').trim().toUpperCase();
@@ -491,6 +582,7 @@ const AdminQuestions: React.FC = () => {
   const openDuplicate = (q: Question) => {
     setImageUploadError('');
     setFormError('');
+    setLockedForkCandidate(null);
     setActiveOptionIdx(0);
     setEditingQ(null);
     const normalizedCorrect = (q.correctOption || 'A').trim().toUpperCase();
@@ -513,6 +605,7 @@ const AdminQuestions: React.FC = () => {
   const openCreate = () => {
     setImageUploadError('');
     setFormError('');
+    setLockedForkCandidate(null);
     setActiveOptionIdx(0);
     setEditingQ(null);
     setUseCustomCategory(false);
@@ -1285,15 +1378,92 @@ const AdminQuestions: React.FC = () => {
         {/* ── MODAL: Tạo / Sửa câu hỏi ──────────────────────────────────────── */}
         <Modal
           isOpen={showModal}
-          onClose={() => !saving && setShowModal(false)}
+          onClose={() => {
+            if (!saving && !forking) {
+              setShowModal(false);
+              setLockedForkCandidate(null);
+            }
+          }}
           title={editingQ ? `Sửa câu hỏi #${editingQ.questionId}` : 'Tạo câu hỏi mới'}
           subtitle="Hỗ trợ định dạng Markdown, công thức LaTeX và kéo thả / dán ảnh trực tiếp (Ctrl+V)"
           size={editorLayout === 'split' ? '5xl' : '2xl'}
           headerIcon={<Database size={20} aria-hidden="true" />}
-          closeOnBackdrop={!saving}
-          closeOnEsc={!saving}
+          closeOnBackdrop={!saving && !forking}
+          closeOnEsc={!saving && !forking}
         >
           <form onSubmit={handleSave} onPaste={handleModalPaste} noValidate className="space-y-4">
+            {lockedForkCandidate && editingQ && (
+              <div
+                role="alert"
+                className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-2.5 text-xs text-amber-950"
+              >
+                <div className="flex items-start gap-2.5">
+                  <Lock size={16} className="text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-1 flex-1 min-w-0">
+                    <div className="font-extrabold text-sm text-amber-950">
+                      Câu hỏi đang bị khóa
+                    </div>
+                    <p className="leading-relaxed text-amber-900">
+                      Câu hỏi #{editingQ.questionId} đang thuộc đề thi đã có lượt làm bài nên không thể sửa trực tiếp để bảo toàn kết quả cũ. Bạn có thể tạo một <strong>câu hỏi mới trong ngân hàng</strong> từ bản sửa bên dưới (không tự động thay thế các đề cũ):
+                    </p>
+                    <ul className="list-disc pl-4 space-y-0.5 text-amber-900">
+                      <li>Đáp án đúng mới: <strong>{String.fromCharCode(65 + form.correctOption)}</strong></li>
+                      <li>Nội dung, phương án và giải thích lấy theo biểu mẫu bạn đang chỉnh sửa.</li>
+                      <li>Câu hỏi gốc #{editingQ.questionId} được giữ nguyên nội dung và đáp án cho đề cũ.</li>
+                    </ul>
+                  </div>
+                </div>
+
+                {lockedForkCandidate.forkError && (
+                  <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700 font-semibold">
+                    <AlertCircle size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{lockedForkCandidate.forkError}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {!lockedForkCandidate.requiresRetireConfirm ? (
+                    <button
+                      type="button"
+                      disabled={forking}
+                      onClick={() => void handleForkLockedQuestion(false)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs disabled:opacity-50 transition-colors"
+                    >
+                      {forking ? (
+                        <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Copy size={13} aria-hidden="true" />
+                      )}
+                      <span>Tạo câu hỏi mới từ bản sửa</span>
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={forking}
+                        onClick={() => void handleForkLockedQuestion(true)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs disabled:opacity-50 transition-colors"
+                      >
+                        {forking ? (
+                          <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Copy size={13} aria-hidden="true" />
+                        )}
+                        <span>Xác nhận tạo câu mới &amp; ngừng dùng câu cũ ở ngân hàng</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={forking}
+                        onClick={() => void handleForkLockedQuestion(false)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 font-bold text-xs disabled:opacity-50 transition-colors"
+                      >
+                        <span>Thử lại sau khi đã sửa nội dung/đáp án</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
             {/* Chuyển chế độ Soạn thảo / Song song / Xem trước */}
             <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-surface-border/70">
               <span className="text-[11px] font-semibold text-slate-500">
@@ -1724,15 +1894,18 @@ const AdminQuestions: React.FC = () => {
             <div className="pt-3 flex flex-col-reverse sm:flex-row gap-2.5">
               <button
                 type="button"
-                disabled={saving}
-                onClick={() => setShowModal(false)}
+                disabled={saving || forking}
+                onClick={() => {
+                  setShowModal(false);
+                  setLockedForkCandidate(null);
+                }}
                 className="flex-1 py-2.5 px-4 border border-surface-border text-slate-700 font-bold hover:bg-surface-muted rounded-xl transition-colors disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 Hủy
               </button>
               <button
                 type="submit"
-                disabled={saving || uploadingImage}
+                disabled={saving || forking || uploadingImage}
                 className="flex-[2] bg-primary text-white py-2.5 px-5 rounded-xl font-bold hover:bg-primary-dark transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 {saving ? (

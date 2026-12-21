@@ -413,6 +413,10 @@ const ExamAssignmentsModal: React.FC<ExamAssignmentsModalProps> = ({
                 </div>
               </div>
 
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600 leading-relaxed">
+                <strong className="text-slate-800">Lưu ý giao lại đề:</strong> Học viên đã hoàn thành đề thi này trước đó sẽ giữ nguyên kết quả cũ (trạng thái <strong>Đã thi trước đợt</strong>) và không nhận thông báo làm lại. Nếu muốn tổ chức thi lại hoặc đổi câu hỏi, hãy <strong>Nhân bản đề</strong> thành bản nháp mới.
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Chọn nhóm */}
                 <div className="border border-surface-border rounded-xl p-3 flex flex-col gap-2">

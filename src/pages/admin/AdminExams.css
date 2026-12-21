@@ -20,10 +20,55 @@
 
 /* Exam card hover: subtle border + shadow elevation without scaling card */
 .qc-exm-card {
+  position: relative;
   transition:
     border-color 180ms var(--exm-ease),
     box-shadow 180ms var(--exm-ease),
     background-color 180ms var(--exm-ease);
+}
+
+.qc-exm-card-clickable {
+  cursor: pointer;
+}
+
+.qc-exm-card-trigger {
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition: color 160ms var(--exm-ease);
+}
+
+.qc-exm-card-trigger::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.qc-exm-card-trigger:focus-visible {
+  outline: none;
+}
+
+.qc-exm-card-clickable button:not(.qc-exm-card-trigger),
+.qc-exm-card-clickable a,
+.qc-exm-card-clickable input {
+  position: relative;
+  z-index: 1;
+}
+
+.qc-exm-card-clickable:has(.qc-exm-card-trigger:focus-visible) {
+  border-color: rgba(27, 143, 61, 0.55);
+  box-shadow: 0 0 0 3px rgba(27, 143, 61, 0.16);
+}
+
+@media (hover: hover) {
+  .qc-exm-card-clickable:has(.qc-exm-card-trigger:hover) .qc-exm-card-trigger {
+    color: var(--color-primary-dark, #146c2e);
+  }
 }
 
 @media (hover: hover) {
@@ -482,6 +527,131 @@
   transform: scale(1.06);
 }
 
+/* Subtle micro-animations on menu icon hover/focus */
+.qc-exm-icon-clone .qc-exm-clone-front,
+.qc-exm-icon-clone .qc-exm-clone-back,
+.qc-exm-icon-approve,
+.qc-exm-icon-approve .qc-exm-approve-check,
+.qc-exm-icon-edit,
+.qc-exm-icon-download .qc-exm-download-arrow,
+.qc-exm-icon-archive .qc-exm-archive-lid,
+.qc-exm-icon-delete .qc-exm-delete-lid {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.qc-exm-icon-clone,
+.qc-exm-icon-approve,
+.qc-exm-icon-edit,
+.qc-exm-icon-archive,
+.qc-exm-icon-delete {
+  overflow: visible;
+}
+
+.qc-exm-icon-approve .qc-exm-approve-check {
+  transform-box: fill-box;
+  transform-origin: center;
+  stroke-dasharray: 20;
+  stroke-dashoffset: 0;
+}
+
+.qc-exm-icon-archive .qc-exm-archive-lid {
+  transform-box: fill-box;
+  transform-origin: bottom left;
+}
+
+.qc-exm-icon-delete .qc-exm-delete-lid {
+  transform-box: fill-box;
+  transform-origin: bottom right;
+}
+
+@keyframes qc-exm-check-draw {
+  0% {
+    stroke-dashoffset: 18;
+    transform: scale(0.92);
+  }
+  65% {
+    stroke-dashoffset: 0;
+    transform: scale(1.08);
+  }
+  100% {
+    stroke-dashoffset: 0;
+    transform: scale(1);
+  }
+}
+
+@keyframes qc-exm-pencil-wiggle {
+  0% {
+    transform: rotate(0deg);
+  }
+  35% {
+    transform: rotate(-10deg) translate(0.5px, -0.5px);
+  }
+  70% {
+    transform: rotate(5deg) translate(-0.3px, 0.3px);
+  }
+  100% {
+    transform: rotate(-5deg) translate(0.3px, -0.3px);
+  }
+}
+
+@media (hover: hover) {
+  /* Clone: front & back sheets gently separate like making a copy */
+  .qc-exm-menu-item:hover:not(:disabled) .qc-exm-clone-front,
+  .qc-exm-menu-item:focus-visible:not(:disabled) .qc-exm-clone-front {
+    transform: translate(1.1px, -1.1px);
+  }
+
+  .qc-exm-menu-item:hover:not(:disabled) .qc-exm-clone-back,
+  .qc-exm-menu-item:focus-visible:not(:disabled) .qc-exm-clone-back {
+    transform: translate(-0.7px, 0.7px);
+  }
+
+  /* Approve shield: subtle lift + checkmark draw-pop */
+  .qc-exm-menu-item:hover:not(:disabled) .qc-exm-icon-approve,
+  .qc-exm-menu-item:focus-visible:not(:disabled) .qc-exm-icon-approve {
+    transform: translateY(-0.8px) scale(1.04);
+  }
+
+  .qc-exm-menu-item:hover:not(:disabled) .qc-exm-approve-check,
+  .qc-exm-menu-item:focus-visible:not(:disabled) .qc-exm-approve-check {
+    animation: qc-exm-check-draw 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  /* Edit pencil: gentle writing tilt */
+  .qc-exm-menu-item:hover:not(:disabled) .qc-exm-icon-edit,
+  .qc-exm-menu-item:focus-visible:not(:disabled) .qc-exm-icon-edit {
+    animation: qc-exm-pencil-wiggle 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  /* Download: arrow nudges smoothly downward */
+  .qc-exm-menu-item:hover:not(:disabled) .qc-exm-download-arrow,
+  .qc-exm-menu-item:focus-visible:not(:disabled) .qc-exm-download-arrow {
+    transform: translateY(1.3px);
+  }
+
+  /* Archive box: lid lifts slightly */
+  .qc-exm-menu-item:hover:not(:disabled) .qc-exm-archive-lid,
+  .qc-exm-menu-item:focus-visible:not(:disabled) .qc-exm-archive-lid {
+    transform: translateY(-1.2px) rotate(-3deg);
+  }
+
+  /* Delete trash: lid tilts open */
+  .qc-exm-menu-item:hover:not(:disabled) .qc-exm-delete-lid,
+  .qc-exm-menu-item:focus-visible:not(:disabled) .qc-exm-delete-lid {
+    transform: translateY(-1px) rotate(12deg);
+  }
+
+  /* Restore icon (lucide RotateCcw inside .is-info) */
+  .qc-exm-menu-item.is-info:hover:not(:disabled) .qc-exm-menu-item-icon:not(.is-plain) svg,
+  .qc-exm-menu-item.is-info:focus-visible:not(:disabled) .qc-exm-menu-item-icon:not(.is-plain) svg {
+    transform: rotate(-28deg);
+  }
+}
+
+.qc-exm-menu-item.is-info .qc-exm-menu-item-icon:not(.is-plain) svg {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 /* Danger (Xóa đề thi) */
 .qc-exm-menu-item.is-danger {
   color: #dc2626;
@@ -558,7 +728,17 @@
   .qc-exm-sheet-backdrop,
   .qc-exm-sheet,
   .qc-exm-menu-item,
-  .qc-exm-menu-item-icon {
+  .qc-exm-menu-item-icon,
+  .qc-exm-icon-clone,
+  .qc-exm-icon-clone .qc-exm-clone-front,
+  .qc-exm-icon-clone .qc-exm-clone-back,
+  .qc-exm-icon-approve,
+  .qc-exm-icon-approve .qc-exm-approve-check,
+  .qc-exm-icon-edit,
+  .qc-exm-icon-download .qc-exm-download-arrow,
+  .qc-exm-icon-archive .qc-exm-archive-lid,
+  .qc-exm-icon-delete .qc-exm-delete-lid,
+  .qc-exm-menu-item.is-info .qc-exm-menu-item-icon svg {
     transition-duration: 0.001ms !important;
     animation-duration: 0.001ms !important;
     transform: none !important;

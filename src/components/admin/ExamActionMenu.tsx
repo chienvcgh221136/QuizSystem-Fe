@@ -31,9 +31,10 @@ export const EditPencilIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
     viewBox="0 0 24 24"
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
+    className="qc-exm-icon-edit"
     aria-hidden="true"
   >
-    <g transform="rotate(45 12 12)">
+    <g className="qc-exm-edit-body" transform="rotate(45 12 12)">
       {/* Red eraser cap */}
       <path d="M9 5.3V4.5a3 3 0 0 1 6 0v.8H9Z" fill="#D9534F" />
       {/* Ferrule */}
@@ -64,10 +65,12 @@ export const DownloadCircleIcon: React.FC<{ size?: number }> = ({ size = 20 }) =
     viewBox="0 0 24 24"
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
+    className="qc-exm-icon-download"
     aria-hidden="true"
   >
     <circle cx="12" cy="12" r="11" fill="#27A85E" />
     <path
+      className="qc-exm-download-arrow"
       d="M12 6.8v7.3m0 0l-3.1-3.1m3.1 3.1l3.1-3.1"
       stroke="#FFFFFF"
       strokeWidth="2.1"
@@ -91,6 +94,7 @@ export const ArchiveBoxIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
     viewBox="0 0 24 24"
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
+    className="qc-exm-icon-archive"
     aria-hidden="true"
   >
     {/* Box body */}
@@ -102,14 +106,16 @@ export const ArchiveBoxIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
       strokeLinejoin="round"
     />
     {/* Box lid */}
-    <rect x="3.1" y="4.5" width="17.8" height="3.7" rx="0.4" fill="#F7C36A" />
-    <path
-      d="M10 4.5h10.9v3.7H3.1V4.5h2.2M7.1 4.5h1.1"
-      stroke="#111827"
-      strokeWidth="1.4"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
+    <g className="qc-exm-archive-lid">
+      <rect x="3.1" y="4.5" width="17.8" height="3.7" rx="0.4" fill="#F7C36A" />
+      <path
+        d="M10 4.5h10.9v3.7H3.1V4.5h2.2M7.1 4.5h1.1"
+        stroke="#111827"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </g>
     {/* Handle cutout */}
     <rect
       x="9.2"
@@ -137,6 +143,71 @@ export const ArchiveBoxIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
   </svg>
 );
 
+export const CloneExamIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    className="qc-exm-icon-clone"
+    aria-hidden="true"
+  >
+    {/* Back royal-blue layered sheet with concentric curved cutout */}
+    <path
+      className="qc-exm-clone-back"
+      d="M5.7 5.6H4.8A3.2 3.2 0 0 0 1.6 8.8v10.4a3.2 3.2 0 0 0 3.2 3.2h10.4a3.2 3.2 0 0 0 3.2-3.2v-.9H10.6a4.9 4.9 0 0 1-4.9-4.9V5.6Z"
+      fill="#1875D1"
+    />
+    {/* Front vibrant-blue rounded square */}
+    <rect
+      className="qc-exm-clone-front"
+      x="7.2"
+      y="1.6"
+      width="15.2"
+      height="15.2"
+      rx="3.4"
+      fill="#1C96F3"
+    />
+  </svg>
+);
+
+export const ApproveShieldIcon: React.FC<{ size?: number }> = ({ size = 20 }) => {
+  const clipId = useId();
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className="qc-exm-icon-approve"
+      aria-hidden="true"
+    >
+      <defs>
+        <clipPath id={clipId}>
+          <path d="M12 1.6c.4 0 .8.08 1.18.23l7.15 2.75c.78.3 1.32 1.02 1.4 1.85.32 3.1.24 6.53-.4 8.95-.93 3.5-3.82 5.42-8.2 7.22-.72.3-1.54.3-2.26 0-4.38-1.8-7.27-3.72-8.2-7.22-.64-2.42-.72-5.85-.4-8.95.08-.83.62-1.55 1.4-1.85L10.82 1.83c.38-.15.78-.23 1.18-.23Z" />
+        </clipPath>
+      </defs>
+      <g className="qc-exm-approve-shield" clipPath={`url(#${clipId})`}>
+        {/* Emerald base / lower-right shade */}
+        <rect x="0" y="0" width="24" height="24" fill="#21CE57" />
+        {/* Fresh mint-green upper-left sweep */}
+        <path d="M0 0h17.5c1.5 5.2.9 10.7-2.6 14.8-3.1 3.6-7.6 4.7-14.9 4.2V0Z" fill="#6EE080" />
+      </g>
+      {/* Bold rounded white checkmark */}
+      <path
+        className="qc-exm-approve-check"
+        d="M7.5 11.9l3.1 3.1 6.1-6.3"
+        stroke="#FFFFFF"
+        strokeWidth="2.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+};
+
 export const DeleteTrashIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
   <svg
     width={size}
@@ -144,15 +215,18 @@ export const DeleteTrashIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
     viewBox="0 0 24 24"
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
+    className="qc-exm-icon-delete"
     aria-hidden="true"
   >
-    {/* Handle */}
-    <rect x="9.2" y="3" width="5.6" height="2.3" rx="0.7" fill="currentColor" />
-    {/* Lid */}
-    <path
-      d="M4.6 8.6V7.5a1.5 1.5 0 0 1 1.5-1.5h11.8a1.5 1.5 0 0 1 1.5 1.5v1.1H4.6Z"
-      fill="currentColor"
-    />
+    <g className="qc-exm-delete-lid">
+      {/* Handle */}
+      <rect x="9.2" y="3" width="5.6" height="2.3" rx="0.7" fill="currentColor" />
+      {/* Lid */}
+      <path
+        d="M4.6 8.6V7.5a1.5 1.5 0 0 1 1.5-1.5h11.8a1.5 1.5 0 0 1 1.5 1.5v1.1H4.6Z"
+        fill="currentColor"
+      />
+    </g>
     {/* Tapered body with transparent vertical cutouts */}
     <path
       fillRule="evenodd"

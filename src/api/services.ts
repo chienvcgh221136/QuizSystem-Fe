@@ -116,6 +116,96 @@ export interface AdminExamsPagedResponse {
   categories?: string[];
 }
 
+export type AdminExamAttemptStatus = 'In_Progress' | 'Submitted' | 'Expired';
+
+export interface AdminExamOverviewParams {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  status?: 'All' | AdminExamAttemptStatus;
+}
+
+export interface AdminExamOverviewAssignmentSummaryItem {
+  assignmentId: number;
+  title: string;
+  openAt?: string | null;
+  dueAt?: string | null;
+  scheduleStatus: 'Open' | 'Upcoming' | 'Ended' | 'Cancelled';
+}
+
+export interface AdminExamOverviewAttemptAssignment {
+  assignmentId: number;
+  title: string;
+}
+
+export interface AdminExamOverviewAttempt {
+  resultId: number;
+  userId: number;
+  fullName?: string | null;
+  username?: string | null;
+  email?: string | null;
+  status: AdminExamAttemptStatus;
+  score?: number | null;
+  maxScore?: number | null;
+  correctAnswers?: number | null;
+  totalQuestions?: number | null;
+  percentage?: number | null;
+  passed?: boolean | null;
+  scoringVersion?: string | null;
+  startedAt?: string | null;
+  endedAt?: string | null;
+  endedReason?: 'Submitted' | 'Expired' | null;
+  durationSeconds?: number | null;
+  exitCount: number;
+  assignments: AdminExamOverviewAttemptAssignment[];
+}
+
+export interface AdminExamOverviewResponse {
+  serverTime: string;
+  exam: {
+    examId: number;
+    title: string;
+    description?: string | null;
+    category?: string | null;
+    level?: string | null;
+    timeLimit?: number | null;
+    totalScore: number;
+    status?: string | null;
+    accessMode: 'Public' | 'Assigned';
+    questionCount: number;
+    createdBy?: string | null;
+    createdAt?: string | null;
+    approvedBy?: number | null;
+    approvedByName?: string | null;
+    approvedAt?: string | null;
+  };
+  stats: {
+    totalAttempts: number;
+    uniqueParticipants: number;
+    submittedCount: number;
+    expiredCount: number;
+    inProgressCount: number;
+    scoredAttemptCount: number;
+    averageScore?: number | null;
+    highestScore?: number | null;
+  };
+  assignmentsSummary: {
+    totalActive: number;
+    openCount: number;
+    upcomingCount: number;
+    endedCount: number;
+    cancelledCount: number;
+    items: AdminExamOverviewAssignmentSummaryItem[];
+  };
+  attempts: AdminExamOverviewAttempt[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    totalCount: number;
+    totalPages: number;
+  };
+}
+
 export interface VisionSmartQuestionItem {
   text?: string;
   Text?: string;
@@ -137,6 +227,16 @@ export interface VisionSmartResponse {
   warning?: string | null;
 }
 
+export interface CloneExamResponse {
+  message: string;
+  examId: number;
+  sourceExamId: number;
+  title: string;
+  status: string;
+  accessMode: string;
+  questionCount: number;
+}
+
 export const examsApi = {
   getAll: (params?: { assignedOnly?: boolean }) =>
     api.get<UserExamItem[]>('/Exams', { params }),
@@ -146,6 +246,15 @@ export const examsApi = {
     }),
   getAdminList: (params?: AdminExamsQueryParams) =>
     api.get<AdminExamsPagedResponse>('/Exams/admin', { params }),
+  getAdminOverview: (
+    id: number,
+    params?: AdminExamOverviewParams,
+    signal?: AbortSignal
+  ) =>
+    api.get<AdminExamOverviewResponse>(`/Exams/${id}/admin-overview`, {
+      params,
+      signal,
+    }),
   getById: (id: number) => api.get(`/Exams/${id}`),
   getFull: (id: number) => api.get(`/Exams/${id}/full`),
   create: (data: object) => api.post('/Exams', data),
@@ -158,6 +267,7 @@ export const examsApi = {
     api.put(`/Exams/${id}/access-mode`, { accessMode }),
   archive: (id: number) => api.post(`/Exams/${id}/archive`),
   restore: (id: number) => api.post(`/Exams/${id}/restore`),
+  clone: (id: number) => api.post<CloneExamResponse>(`/Exams/${id}/clone`),
   delete: (id: number) => api.delete(`/Exams/${id}`),
   addQuestion: (examId: number, questionId: number, index?: number) =>
     api.post(`/Exams/${examId}/questions/${questionId}`, null, {
@@ -320,11 +430,38 @@ export interface ExcelImportCommitResponse {
   insertedQuestionIds: number[];
 }
 
+export interface ForkQuestionPayload {
+  content: string;
+  optionA: string;
+  optionB: string;
+  optionC?: string | null;
+  optionD?: string | null;
+  correctOption: string;
+  category?: string | null;
+  level?: string | null;
+  explanation?: string | null;
+  imageUrl?: string | null;
+  scorePerQuestion?: number;
+  targetExamId?: number | null;
+  retireOriginal?: boolean;
+}
+
+export interface ForkQuestionResponse {
+  message: string;
+  questionId: number;
+  sourceQuestionId: number;
+  targetExamId?: number | null;
+  retiredOriginal: boolean;
+  data: unknown;
+}
+
 export const questionsApi = {
   getAll: () => api.get('/Questions'),
   getCategories: () => api.get('/Questions/categories'),
   create: (data: object) => api.post('/Questions', data),
   update: (id: number, data: object) => api.put(`/Questions/${id}`, data),
+  fork: (id: number, data: ForkQuestionPayload) =>
+    api.post<ForkQuestionResponse>(`/Questions/${id}/fork`, data),
   delete: (id: number) => api.delete(`/Questions/${id}`),
   uploadImage: (formData: FormData) => api.post('/Questions/upload-image', formData),
   downloadImportTemplate: () =>
