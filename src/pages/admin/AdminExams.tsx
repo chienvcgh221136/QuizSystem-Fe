@@ -6,7 +6,6 @@ import {
   Plus,
   Trash2,
   Check,
-  CheckCircle2,
   ArrowUp,
   ArrowDown,
   AlertCircle,
@@ -27,6 +26,8 @@ import {
   Eye,
   EyeOff,
   CalendarClock,
+  Copy,
+  Lock,
 } from 'lucide-react';
 import { stripCreatedByAI } from '../../utils/strings';
 import { getImageUrl } from '../../utils/imageUrl';
@@ -41,8 +42,11 @@ import {
 } from '../../components/ui';
 import ExcelQuestionImportModal from '../../components/admin/ExcelQuestionImportModal';
 import ExamAssignmentsModal from '../../components/admin/ExamAssignmentsModal';
+import ExamQuickViewModal from '../../components/admin/ExamQuickViewModal';
 import ExamActionMenu, {
+  ApproveShieldIcon,
   ArchiveBoxIcon,
+  CloneExamIcon,
   DeleteTrashIcon,
   DownloadCircleIcon,
   EditPencilIcon,
@@ -240,6 +244,7 @@ const AdminExams: React.FC = () => {
   const [approveAccessMode, setApproveAccessMode] = useState<'Public' | 'Assigned'>('Public');
   const [approving, setApproving] = useState(false);
   const [assigningExam, setAssigningExam] = useState<Exam | null>(null);
+  const [quickViewExam, setQuickViewExam] = useState<Exam | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<Exam | null>(null);
   const [archiving, setArchiving] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<Exam | null>(null);
@@ -247,6 +252,7 @@ const AdminExams: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<Exam | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [exportingId, setExportingId] = useState<number | null>(null);
+  const [cloningId, setCloningId] = useState<number | null>(null);
   const [openMenuExamId, setOpenMenuExamId] = useState<number | null>(null);
 
   const [toast, setToast] = useState<{
@@ -598,7 +604,75 @@ const AdminExams: React.FC = () => {
     }
   };
 
+  const hasAttemptLock = Boolean(managingExam && (managingExam.attemptCount ?? 0) > 0);
+  const isQuestionStructureLocked = Boolean(
+    managingExam && (hasAttemptLock || managingExam.status === 'Archived')
+  );
+
+  const lockManagingExamInUi = (message?: string) => {
+    setShowExamExcelImport(false);
+    setManagingExam((prev) =>
+      prev ? { ...prev, attemptCount: Math.max(1, prev.attemptCount ?? 0) } : prev
+    );
+    void refresh();
+    setToast({
+      message:
+        message ||
+        'Đề thi đã có lượt làm bài nên cấu trúc câu hỏi đã chuyển sang chế độ chỉ xem. Hãy nhân bản đề để chỉnh sửa.',
+      variant: 'warning',
+    });
+  };
+
+  const handleExamMutationError = (err: unknown, fallback: string) => {
+    console.error(err);
+    const axiosErr = err as { response?: { status?: number; data?: { code?: string; message?: string } } };
+    const msg = getApiErrorMessage(err, fallback);
+    if (
+      axiosErr?.response?.status === 409 &&
+      axiosErr?.response?.data?.code === 'EXAM_ATTEMPT_LOCKED'
+    ) {
+      lockManagingExamInUi(msg);
+      return;
+    }
+    setToast({
+      message: msg,
+      variant: 'error',
+    });
+  };
+
+  const handleCloneExam = async (
+    exam: Exam,
+    options?: { closeManageOnSuccess?: boolean }
+  ) => {
+    if (cloningId !== null) return;
+    setCloningId(exam.examId);
+    try {
+      const res = await examsApi.clone(exam.examId);
+      const cloned = res.data;
+      if (options?.closeManageOnSuccess) {
+        closeManage();
+      }
+      setToast({
+        message: `Đã nhân bản thành đề nháp "${cloned.title}" (${cloned.questionCount} câu).`,
+        variant: 'success',
+      });
+      await refresh();
+    } catch (e) {
+      console.error(e);
+      setToast({
+        message: getApiErrorMessage(e, 'Không thể nhân bản đề thi.'),
+        variant: 'error',
+      });
+    } finally {
+      setCloningId(null);
+    }
+  };
+
   const handleDragStart = (source: 'bank' | 'exam', questionId: number, e: React.DragEvent) => {
+    if (isQuestionStructureLocked) {
+      e.preventDefault();
+      return;
+    }
     dragSrc.current = { source, questionId };
     try {
       e.dataTransfer.setData('text/plain', JSON.stringify({ source, questionId }));
@@ -609,6 +683,7 @@ const AdminExams: React.FC = () => {
   };
 
   const handleDragOverItem = (index: number, e: React.DragEvent) => {
+    if (isQuestionStructureLocked) return;
     e.preventDefault();
     setDragOverIndex(index);
     e.dataTransfer.dropEffect = 'move';
@@ -616,6 +691,10 @@ const AdminExams: React.FC = () => {
 
   const handleDropOnItem = async (index: number, e: React.DragEvent) => {
     e.preventDefault();
+    if (isQuestionStructureLocked) {
+      setDragOverIndex(null);
+      return;
+    }
     let payload: { source: 'bank' | 'exam' | null; questionId: number | null } | null;
     try {
       payload = JSON.parse(e.dataTransfer.getData('text/plain'));
@@ -651,11 +730,7 @@ const AdminExams: React.FC = () => {
       }
       await fetchManageData(managingExam, { silent: true });
     } catch (err) {
-      console.error(err);
-      setToast({
-        message: getApiErrorMessage(err, 'Không thể cập nhật câu hỏi trong đề.'),
-        variant: 'error',
-      });
+      handleExamMutationError(err, 'Không thể cập nhật câu hỏi trong đề.');
     } finally {
       setDragOverIndex(null);
       dragSrc.current = { source: null, questionId: null };
@@ -664,6 +739,10 @@ const AdminExams: React.FC = () => {
 
   const handleDropOnListEnd = async (e: React.DragEvent) => {
     e.preventDefault();
+    if (isQuestionStructureLocked) {
+      setDragOverIndex(null);
+      return;
+    }
     let payload: { source: 'bank' | 'exam' | null; questionId: number | null } | null;
     try {
       payload = JSON.parse(e.dataTransfer.getData('text/plain'));
@@ -696,11 +775,7 @@ const AdminExams: React.FC = () => {
       }
       await fetchManageData(managingExam, { silent: true });
     } catch (err) {
-      console.error(err);
-      setToast({
-        message: getApiErrorMessage(err, 'Không thể cập nhật câu hỏi trong đề.'),
-        variant: 'error',
-      });
+      handleExamMutationError(err, 'Không thể cập nhật câu hỏi trong đề.');
     } finally {
       setDragOverIndex(null);
       dragSrc.current = { source: null, questionId: null };
@@ -708,7 +783,7 @@ const AdminExams: React.FC = () => {
   };
 
   const handleAddQuestion = async (qId: number) => {
-    if (!managingExam || busyQuestionId !== null) return;
+    if (!managingExam || busyQuestionId !== null || isQuestionStructureLocked) return;
     if (examQuestions.length >= MAX_QUESTION_COUNT) {
       setToast({
         message: `Mỗi đề thi chỉ được có tối đa ${MAX_QUESTION_COUNT} câu hỏi.`,
@@ -721,35 +796,27 @@ const AdminExams: React.FC = () => {
       await examsApi.addQuestion(managingExam.examId, qId);
       await fetchManageData(managingExam, { silent: true });
     } catch (e) {
-      console.error(e);
-      setToast({
-        message: getApiErrorMessage(e, 'Không thể thêm câu hỏi vào đề.'),
-        variant: 'error',
-      });
+      handleExamMutationError(e, 'Không thể thêm câu hỏi vào đề.');
     } finally {
       setBusyQuestionId(null);
     }
   };
 
   const handleRemoveQuestion = async (qId: number) => {
-    if (!managingExam || busyQuestionId !== null) return;
+    if (!managingExam || busyQuestionId !== null || isQuestionStructureLocked) return;
     setBusyQuestionId(qId);
     try {
       await examsApi.removeQuestion(managingExam.examId, qId);
       await fetchManageData(managingExam, { silent: true });
     } catch (e) {
-      console.error(e);
-      setToast({
-        message: getApiErrorMessage(e, 'Không thể xóa câu hỏi khỏi đề.'),
-        variant: 'error',
-      });
+      handleExamMutationError(e, 'Không thể xóa câu hỏi khỏi đề.');
     } finally {
       setBusyQuestionId(null);
     }
   };
 
   const handleMoveQuestion = async (index: number, direction: 'up' | 'down') => {
-    if (!managingExam || reordering || qSearch.trim()) return;
+    if (!managingExam || reordering || qSearch.trim() || isQuestionStructureLocked) return;
     const targetIdx = direction === 'up' ? index - 1 : index + 1;
     if (targetIdx < 0 || targetIdx >= examQuestions.length) return;
 
@@ -762,11 +829,7 @@ const AdminExams: React.FC = () => {
       await examsApi.reorderQuestions(managingExam.examId, ids);
       await fetchManageData(managingExam, { silent: true });
     } catch (e) {
-      console.error(e);
-      setToast({
-        message: getApiErrorMessage(e, 'Không thể cập nhật thứ tự câu hỏi.'),
-        variant: 'error',
-      });
+      handleExamMutationError(e, 'Không thể cập nhật thứ tự câu hỏi.');
     } finally {
       setReordering(false);
     }
@@ -1379,7 +1442,8 @@ const AdminExams: React.FC = () => {
                       description: isDraftReadyForApproval
                         ? 'Xuất bản đề thi cho học viên'
                         : 'Kiểm tra điều kiện trước khi đăng',
-                      icon: <CheckCircle2 size={14} />,
+                      icon: <ApproveShieldIcon size={20} />,
+                      plainIcon: true,
                       tone: 'primary',
                       badge: approveBadge,
                       onSelect: () => {
@@ -1394,6 +1458,21 @@ const AdminExams: React.FC = () => {
                       icon: <EditPencilIcon size={20} />,
                       plainIcon: true,
                       onSelect: () => openEdit(exam),
+                    },
+                    {
+                      id: 'clone',
+                      label: cloningId === exam.examId ? 'Đang nhân bản...' : 'Nhân bản đề',
+                      description: 'Tạo bản nháp mới giữ nguyên câu hỏi',
+                      icon:
+                        cloningId === exam.examId ? (
+                          <Loader2 size={15} className="animate-spin text-blue-600" />
+                        ) : (
+                          <CloneExamIcon size={20} />
+                        ),
+                      plainIcon: true,
+                      tone: 'info',
+                      disabled: cloningId !== null,
+                      onSelect: () => void handleCloneExam(exam),
                     },
                     {
                       id: 'export',
@@ -1429,6 +1508,21 @@ const AdminExams: React.FC = () => {
                       onSelect: () => openEdit(exam),
                     },
                     {
+                      id: 'clone',
+                      label: cloningId === exam.examId ? 'Đang nhân bản...' : 'Nhân bản đề',
+                      description: 'Tạo bản nháp mới để sửa hoặc thi lại',
+                      icon:
+                        cloningId === exam.examId ? (
+                          <Loader2 size={15} className="animate-spin text-blue-600" />
+                        ) : (
+                          <CloneExamIcon size={20} />
+                        ),
+                      plainIcon: true,
+                      tone: 'info',
+                      disabled: cloningId !== null,
+                      onSelect: () => void handleCloneExam(exam),
+                    },
+                    {
                       id: 'export',
                       label: isExporting ? 'Đang tải xuống...' : 'Tải xuống Excel',
                       description: 'Xuất danh sách câu hỏi (.xlsx)',
@@ -1460,6 +1554,21 @@ const AdminExams: React.FC = () => {
                       icon: <RotateCcw size={14} />,
                       tone: 'info',
                       onSelect: () => setRestoreTarget(exam),
+                    },
+                    {
+                      id: 'clone',
+                      label: cloningId === exam.examId ? 'Đang nhân bản...' : 'Nhân bản đề',
+                      description: 'Tạo bản nháp mới giữ nguyên câu hỏi',
+                      icon:
+                        cloningId === exam.examId ? (
+                          <Loader2 size={15} className="animate-spin text-blue-600" />
+                        ) : (
+                          <CloneExamIcon size={20} />
+                        ),
+                      plainIcon: true,
+                      tone: 'info',
+                      disabled: cloningId !== null,
+                      onSelect: () => void handleCloneExam(exam),
                     },
                     {
                       id: 'export',
@@ -1509,7 +1618,7 @@ const AdminExams: React.FC = () => {
                 return (
                   <article
                     key={exam.examId}
-                    className={`qc-exm-card p-4 sm:p-5 border border-surface-border rounded-2xl bg-surface-card shadow-sm ${
+                    className={`qc-exm-card qc-exm-card-clickable p-4 sm:p-5 border border-surface-border rounded-2xl bg-surface-card shadow-sm ${
                       isMenuOpen ? 'is-menu-open' : ''
                     }`}
                   >
@@ -1518,7 +1627,17 @@ const AdminExams: React.FC = () => {
                       <div className="flex-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <h2 className="text-[15px] font-bold text-slate-900 break-words">
-                            {cleanTitle}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuExamId(null);
+                                setQuickViewExam(exam);
+                              }}
+                              aria-label={`Xem nhanh thông tin đề ${cleanTitle}`}
+                              className="qc-exm-card-trigger"
+                            >
+                              {cleanTitle}
+                            </button>
                           </h2>
                           <Badge
                             status={
@@ -2102,6 +2221,33 @@ const AdminExams: React.FC = () => {
               </div>
             )}
 
+            {hasAttemptLock && (
+              <div
+                role="status"
+                className="mx-4 mt-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs font-semibold text-amber-900"
+              >
+                <div className="flex items-start gap-2">
+                  <Lock size={15} className="shrink-0 text-amber-600 mt-0.5" aria-hidden="true" />
+                  <span>
+                    Đề thi đã có {managingExam.attemptCount} lượt làm bài — danh sách câu hỏi đang ở chế độ chỉ xem để bảo toàn tính nhất quán kết quả.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={cloningId !== null}
+                  onClick={() => void handleCloneExam(managingExam, { closeManageOnSuccess: true })}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shrink-0 disabled:opacity-50 transition-colors"
+                >
+                  {cloningId === managingExam.examId ? (
+                    <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Copy size={13} aria-hidden="true" />
+                  )}
+                  <span>Nhân bản đề để sửa câu hỏi</span>
+                </button>
+              </div>
+            )}
+
             {!loadingQuestions && examQuestions.length < MIN_QUESTION_COUNT && (
               <div className="mx-4 mt-3 flex items-center gap-2 p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs font-semibold text-amber-800">
                 <AlertCircle size={15} className="shrink-0 text-amber-600" aria-hidden="true" />
@@ -2197,12 +2343,14 @@ const AdminExams: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        disabled={isAtMaxQuestions || managingExam.status === 'Archived'}
+                        disabled={isAtMaxQuestions || isQuestionStructureLocked}
                         onClick={() => setShowExamExcelImport(true)}
                         title={
-                          isAtMaxQuestions
-                            ? `Đề thi đã đạt tối đa ${MAX_QUESTION_COUNT} câu hỏi`
-                            : 'Import câu hỏi từ file Excel và gắn vào đề'
+                          hasAttemptLock
+                            ? 'Đề thi đã có lượt làm bài, hãy nhân bản đề để chỉnh sửa'
+                            : isAtMaxQuestions
+                              ? `Đề thi đã đạt tối đa ${MAX_QUESTION_COUNT} câu hỏi`
+                              : 'Import câu hỏi từ file Excel và gắn vào đề'
                         }
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-primary/30 text-primary-dark text-xs font-bold hover:bg-primary hover:text-white hover:border-primary disabled:opacity-45 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                       >
@@ -2257,12 +2405,14 @@ const AdminExams: React.FC = () => {
                       );
                       const isSearching = Boolean(qSearch.trim());
                       const disableRemove =
-                        busyQuestionId === q.questionId || isPublishedMinQuestionLocked;
+                        busyQuestionId === q.questionId ||
+                        isPublishedMinQuestionLocked ||
+                        isQuestionStructureLocked;
 
                       return (
                         <div
                           key={q.questionId}
-                          draggable={!isSearching}
+                          draggable={!isSearching && !isQuestionStructureLocked}
                           onDragStart={(e) => handleDragStart('exam', q.questionId, e)}
                           onDragEnd={() => setDragOverIndex(null)}
                           onDragOver={(e) => handleDragOverItem(realIdx, e)}
@@ -2274,7 +2424,7 @@ const AdminExams: React.FC = () => {
                           }`}
                         >
                           <div className="flex items-start gap-2">
-                            {!isSearching && (
+                            {!isSearching && !isQuestionStructureLocked && (
                               <span
                                 aria-hidden="true"
                                 title="Kéo thả để đổi thứ tự"
@@ -2299,13 +2449,20 @@ const AdminExams: React.FC = () => {
                             <div className="flex items-center gap-1 shrink-0">
                               <button
                                 type="button"
-                                disabled={isSearching || reordering || realIdx <= 0}
+                                disabled={
+                                  isSearching ||
+                                  reordering ||
+                                  realIdx <= 0 ||
+                                  isQuestionStructureLocked
+                                }
                                 onClick={() => void handleMoveQuestion(realIdx, 'up')}
                                 aria-label={`Di chuyển câu ${realIdx + 1} lên trên`}
                                 title={
-                                  isSearching
-                                    ? 'Xóa từ khóa tìm kiếm để sắp xếp thứ tự'
-                                    : 'Di chuyển lên'
+                                  isQuestionStructureLocked
+                                    ? 'Đề thi đã khóa chỉnh sửa câu hỏi'
+                                    : isSearching
+                                      ? 'Xóa từ khóa tìm kiếm để sắp xếp thứ tự'
+                                      : 'Di chuyển lên'
                                 }
                                 className="w-7 h-7 rounded-lg border border-surface-border flex items-center justify-center text-slate-600 hover:text-primary hover:border-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                               >
@@ -2314,14 +2471,19 @@ const AdminExams: React.FC = () => {
                               <button
                                 type="button"
                                 disabled={
-                                  isSearching || reordering || realIdx >= examQuestions.length - 1
+                                  isSearching ||
+                                  reordering ||
+                                  realIdx >= examQuestions.length - 1 ||
+                                  isQuestionStructureLocked
                                 }
                                 onClick={() => void handleMoveQuestion(realIdx, 'down')}
                                 aria-label={`Di chuyển câu ${realIdx + 1} xuống dưới`}
                                 title={
-                                  isSearching
-                                    ? 'Xóa từ khóa tìm kiếm để sắp xếp thứ tự'
-                                    : 'Di chuyển xuống'
+                                  isQuestionStructureLocked
+                                    ? 'Đề thi đã khóa chỉnh sửa câu hỏi'
+                                    : isSearching
+                                      ? 'Xóa từ khóa tìm kiếm để sắp xếp thứ tự'
+                                      : 'Di chuyển xuống'
                                 }
                                 className="w-7 h-7 rounded-lg border border-surface-border flex items-center justify-center text-slate-600 hover:text-primary hover:border-primary disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                               >
@@ -2333,9 +2495,11 @@ const AdminExams: React.FC = () => {
                                 onClick={() => void handleRemoveQuestion(q.questionId)}
                                 aria-label={`Gỡ câu ${realIdx + 1} khỏi đề`}
                                 title={
-                                  isPublishedMinQuestionLocked
-                                    ? `Đề đã đăng phải có tối thiểu ${MIN_QUESTION_COUNT} câu`
-                                    : 'Gỡ khỏi đề'
+                                  hasAttemptLock
+                                    ? 'Đề thi đã có lượt làm bài, không thể gỡ câu hỏi'
+                                    : isPublishedMinQuestionLocked
+                                      ? `Đề đã đăng phải có tối thiểu ${MIN_QUESTION_COUNT} câu`
+                                      : 'Gỡ khỏi đề'
                                 }
                                 className="w-7 h-7 rounded-lg flex items-center justify-center text-red-600 hover:bg-red-50 disabled:opacity-35 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
                               >
@@ -2378,20 +2542,22 @@ const AdminExams: React.FC = () => {
                       );
                     })
                   )}
-                  <div
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setDragOverIndex(examQuestions.length);
-                    }}
-                    onDrop={(e) => void handleDropOnListEnd(e)}
-                    className={`h-10 rounded-xl border-2 border-dashed transition-colors shrink-0 flex items-center justify-center text-[11px] text-slate-400 ${
-                      dragOverIndex === examQuestions.length
-                        ? 'border-primary/50 bg-primary-light/20 text-primary-dark'
-                        : 'border-transparent hover:border-primary/30'
-                    }`}
-                  >
-                    Thả câu hỏi vào cuối danh sách
-                  </div>
+                  {!isQuestionStructureLocked && (
+                    <div
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDragOverIndex(examQuestions.length);
+                      }}
+                      onDrop={(e) => void handleDropOnListEnd(e)}
+                      className={`h-10 rounded-xl border-2 border-dashed transition-colors shrink-0 flex items-center justify-center text-[11px] text-slate-400 ${
+                        dragOverIndex === examQuestions.length
+                          ? 'border-primary/50 bg-primary-light/20 text-primary-dark'
+                          : 'border-transparent hover:border-primary/30'
+                      }`}
+                    >
+                      Thả câu hỏi vào cuối danh sách
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2465,7 +2631,11 @@ const AdminExams: React.FC = () => {
                     filteredAvailableQuestions.map((q) => (
                       <div
                         key={q.questionId}
-                        draggable={busyQuestionId === null && !isAtMaxQuestions}
+                        draggable={
+                          busyQuestionId === null &&
+                          !isAtMaxQuestions &&
+                          !isQuestionStructureLocked
+                        }
                         onDragStart={(e) => handleDragStart('bank', q.questionId, e)}
                         onDragEnd={() => setDragOverIndex(null)}
                         className="border border-surface-border rounded-xl bg-surface-card shadow-sm flex flex-col gap-2.5 p-3.5 hover:border-blue-300 transition-all"
@@ -2483,13 +2653,19 @@ const AdminExams: React.FC = () => {
                           </div>
                           <button
                             type="button"
-                            disabled={busyQuestionId === q.questionId || isAtMaxQuestions}
+                            disabled={
+                              busyQuestionId === q.questionId ||
+                              isAtMaxQuestions ||
+                              isQuestionStructureLocked
+                            }
                             onClick={() => void handleAddQuestion(q.questionId)}
                             aria-label={`Thêm câu hỏi ${q.questionId} vào đề`}
                             title={
-                              isAtMaxQuestions
-                                ? `Đề thi đã đạt tối đa ${MAX_QUESTION_COUNT} câu hỏi`
-                                : 'Thêm vào đề'
+                              hasAttemptLock
+                                ? 'Đề thi đã có lượt làm bài, hãy nhân bản đề để thêm câu hỏi'
+                                : isAtMaxQuestions
+                                  ? `Đề thi đã đạt tối đa ${MAX_QUESTION_COUNT} câu hỏi`
+                                  : 'Thêm vào đề'
                             }
                             className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 text-blue-700 rounded-lg text-xs font-bold hover:bg-blue-600 hover:text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
                           >
@@ -2552,6 +2728,7 @@ const AdminExams: React.FC = () => {
         examId={managingExam?.examId}
         examTitle={managingExam ? stripCreatedByAI(managingExam.title) : undefined}
         remainingExamSlots={Math.max(0, MAX_QUESTION_COUNT - examQuestions.length)}
+        onExamAttemptLocked={(msg) => lockManagingExamInUi(msg)}
         onSuccess={async (res) => {
           if (managingExam) {
             await fetchManageData(managingExam, { silent: true });
@@ -2741,6 +2918,10 @@ const AdminExams: React.FC = () => {
         onClose={() => setAssigningExam(null)}
         onChanged={() => void refresh()}
         onToast={setToast}
+      />
+      <ExamQuickViewModal
+        exam={quickViewExam}
+        onClose={() => setQuickViewExam(null)}
       />
     </AdminLayout>
   );

@@ -30,7 +30,16 @@ export interface ExcelQuestionImportModalProps {
   examTitle?: string;
   remainingExamSlots?: number;
   onSuccess: (result: ExcelImportCommitResponse) => void | Promise<void>;
+  onExamAttemptLocked?: (message?: string) => void;
 }
+
+const isExamAttemptLockedError = (err: unknown): boolean => {
+  const axiosErr = err as { response?: { status?: number; data?: { code?: string } } };
+  return (
+    axiosErr?.response?.status === 409 &&
+    axiosErr?.response?.data?.code === 'EXAM_ATTEMPT_LOCKED'
+  );
+};
 
 const getApiErrorMessage = (err: unknown, fallback: string): string => {
   const axiosErr = err as { response?: { data?: { message?: string } } };
@@ -68,6 +77,7 @@ const ExcelQuestionImportModalInner: React.FC<ExcelQuestionImportModalProps> = (
   examTitle,
   remainingExamSlots,
   onSuccess,
+  onExamAttemptLocked,
 }) => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [categoryMode, setCategoryMode] = useState<'select' | 'custom'>('select');
@@ -193,7 +203,11 @@ const ExcelQuestionImportModalInner: React.FC<ExcelQuestionImportModalProps> = (
       setSelectedRows(new Set(validRowNumbers.slice(0, Math.max(0, cap))));
       setStatusFilter('all');
     } catch (err) {
-      setErrorMsg(getApiErrorMessage(err, 'Không thể đọc file Excel. Vui lòng kiểm tra lại định dạng.'));
+      const msg = getApiErrorMessage(err, 'Không thể đọc file Excel. Vui lòng kiểm tra lại định dạng.');
+      setErrorMsg(msg);
+      if (isExamAttemptLockedError(err)) {
+        onExamAttemptLocked?.(msg);
+      }
     } finally {
       setPreviewing(false);
     }
@@ -254,7 +268,11 @@ const ExcelQuestionImportModalInner: React.FC<ExcelQuestionImportModalProps> = (
       await onSuccess(res.data);
       onClose();
     } catch (err) {
-      setErrorMsg(getApiErrorMessage(err, 'Không thể lưu câu hỏi từ file Excel.'));
+      const msg = getApiErrorMessage(err, 'Không thể lưu câu hỏi từ file Excel.');
+      setErrorMsg(msg);
+      if (isExamAttemptLockedError(err)) {
+        onExamAttemptLocked?.(msg);
+      }
     } finally {
       setSaving(false);
     }

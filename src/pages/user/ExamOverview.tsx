@@ -492,6 +492,20 @@ const ExamOverview: React.FC = () => {
                 </div>
               )}
 
+              {isCompleted && (overview.focusedAssignment || overview.accessMode === 'Assigned') && (
+                <div className="rounded-xl bg-blue-50 border border-blue-200 p-4 flex items-start gap-3">
+                  <CheckCircle2 size={18} className="text-blue-600 shrink-0 mt-0.5" />
+                  <div className="text-xs text-blue-900 leading-relaxed">
+                    <div className="font-extrabold text-sm text-blue-950 mb-0.5">
+                      Bạn đã hoàn thành đề thi này trước đó
+                    </div>
+                    <p>
+                      Mỗi tài khoản chỉ làm một lần cho mỗi đề thi, vì vậy bạn không cần làm lại trong đợt giao này. Bạn có thể bấm <strong>Xem kết quả bài thi</strong> bên dưới để xem lại chi tiết bài làm trước đó.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* Primary Action Zone — Always prioritize attemptStatus before availabilityStatus */}
               <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-3">
                 {overview.isPreviewOnly ? (

@@ -1,0 +1,128 @@
+/* ExamQuickViewModal — Responsive Sticky Table & Quick Stats Layout */
+
+.qc-eqv-table-wrap {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(420px, 52vh);
+  border: 1px solid #e2e8f0;
+  border-radius: 0.875rem;
+  background-color: #ffffff;
+  container-type: inline-size;
+}
+
+.qc-eqv-table-wrap:focus-visible {
+  outline: 2px solid var(--color-primary, #1b8f3d);
+  outline-offset: 2px;
+}
+
+.qc-eqv-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+  font-size: 0.8125rem;
+}
+
+.qc-eqv-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+}
+
+.qc-eqv-table thead th {
+  background-color: #f8fafc;
+  color: #475569;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 0.6875rem 0.75rem;
+  border-bottom: 1px solid #e2e8f0;
+  white-space: nowrap;
+}
+
+.qc-eqv-table tbody th,
+.qc-eqv-table tbody td {
+  padding: 0.75rem;
+  border-bottom: 1px solid #f1f5f9;
+  vertical-align: top;
+}
+
+.qc-eqv-table tbody tr:last-child th,
+.qc-eqv-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.qc-eqv-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background-color: #ffffff;
+  font-weight: 600;
+  min-inline-size: 170px;
+  max-inline-size: 220px;
+}
+
+.qc-eqv-table tbody tr:hover th,
+.qc-eqv-table tbody tr:hover td {
+  background-color: #f8fafc;
+}
+
+@container (width < 680px) {
+  .qc-eqv-table,
+  .qc-eqv-table thead,
+  .qc-eqv-table tbody,
+  .qc-eqv-table tr,
+  .qc-eqv-table th,
+  .qc-eqv-table td {
+    display: block;
+  }
+
+  .qc-eqv-table thead {
+    display: none;
+  }
+
+  .qc-eqv-table tbody {
+    padding: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .qc-eqv-table tbody tr {
+    border: 1px solid #e2e8f0;
+    border-radius: 0.75rem;
+    overflow: hidden;
+    background-color: #ffffff;
+  }
+
+  .qc-eqv-table tbody th {
+    position: sticky;
+    inset-block-start: 0;
+    inset-inline-start: auto;
+    z-index: 2;
+    min-inline-size: 0;
+    max-inline-size: none;
+    background-color: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+    padding: 0.625rem 0.75rem;
+  }
+
+  .qc-eqv-table tbody td {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    text-align: right;
+  }
+
+  .qc-eqv-table tbody td::before {
+    content: attr(data-label);
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #64748b;
+    text-align: left;
+    flex-shrink: 0;
+  }
+}
