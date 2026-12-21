@@ -49,6 +49,14 @@ interface User {
   role: string;
   isActive?: boolean;
   createdAt: string;
+  attemptCount?: number;
+  inProgressAttemptCount?: number;
+  activeGroupCount?: number;
+  blockingGroupCount?: number;
+  blockingAssignmentCount?: number;
+  pastAssignmentCount?: number;
+  ownedGroupCount?: number;
+  ownedAssignmentCount?: number;
 }
 
 interface ExamHistory {
@@ -139,6 +147,7 @@ const AdminUsers: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
+  const [deleteConfirmAck, setDeleteConfirmAck] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [showImportModal, setShowImportModal] = useState(
     () => searchParams.get('action') === 'import'
@@ -190,6 +199,10 @@ const AdminUsers: React.FC = () => {
       setError('Vui lòng nhập Username.');
       return;
     }
+    if (editingUser && isSelfUser(editingUser)) {
+      setError('Không thể chỉnh sửa chính tài khoản đang đăng nhập.');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -216,12 +229,13 @@ const AdminUsers: React.FC = () => {
   };
 
   const confirmDelete = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || !deleteConfirmAck) return;
     setDeleting(true);
     try {
       await usersApi.delete(deleteTarget.userId);
       setToast({ message: `Đã xóa tài khoản @${deleteTarget.username}.`, variant: 'success' });
       setDeleteTarget(null);
+      setDeleteConfirmAck(false);
       await fetchUsers();
     } catch (e: unknown) {
       console.error(e);
@@ -235,8 +249,31 @@ const AdminUsers: React.FC = () => {
     }
   };
 
+  const getDeactivateBlockReason = (target: User): string | null => {
+    if (isSelfUser(target)) return 'Không thể vô hiệu hóa tài khoản đang đăng nhập';
+    if (target.isActive !== false && (target.inProgressAttemptCount ?? 0) > 0) {
+      return `Học viên đang có ${target.inProgressAttemptCount} bài thi đang làm dở — không thể vô hiệu hóa`;
+    }
+    return null;
+  };
+
+  const getDeleteBlockReason = (target: User): string | null => {
+    if (isSelfUser(target)) return 'Không thể xóa tài khoản đang đăng nhập';
+    if (target.isActive !== false) return 'Vô hiệu hóa tài khoản trước khi xóa vĩnh viễn';
+    if ((target.inProgressAttemptCount ?? 0) > 0) {
+      return `Đang có ${target.inProgressAttemptCount} bài thi đang làm dở — không thể xóa`;
+    }
+    if ((target.blockingGroupCount ?? 0) > 0) {
+      return `Đang thuộc ${target.blockingGroupCount} nhóm sẽ còn dưới 2 thành viên nếu xóa`;
+    }
+    if ((target.blockingAssignmentCount ?? 0) > 0) {
+      return `Đang nằm trong ${target.blockingAssignmentCount} đợt giao đề còn hiệu lực`;
+    }
+    return null;
+  };
+
   const handleToggleActive = async (target: User) => {
-    if (togglingActiveId !== null || isSelfUser(target)) return;
+    if (togglingActiveId !== null || getDeactivateBlockReason(target)) return;
     const nextActive = target.isActive === false;
     setTogglingActiveId(target.userId);
     try {
@@ -263,6 +300,7 @@ const AdminUsers: React.FC = () => {
   };
 
   const openEdit = (user: User) => {
+    if (isSelfUser(user)) return;
     setError(null);
     setShowPassword(false);
     setEditingUser(user);
@@ -606,6 +644,9 @@ const AdminUsers: React.FC = () => {
                 {paginatedUsers.map((user) => {
                   const isSelf = isSelfUser(user);
                   const isAdminRole = user.role === 'Admin';
+                  const deactivateReason = getDeactivateBlockReason(user);
+                  const deleteReason = getDeleteBlockReason(user);
+                  const inProgressCount = user.inProgressAttemptCount ?? 0;
                   return (
                     <div key={user.userId} className="p-4 flex flex-col gap-3">
                       <div className="flex items-start justify-between gap-3">
@@ -654,16 +695,25 @@ const AdminUsers: React.FC = () => {
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-end gap-2 pt-1">
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                         <Badge variant={user.isActive === false ? 'danger' : 'success'} dot>
                           {user.isActive === false ? 'Vô hiệu hóa' : 'Hoạt động'}
                         </Badge>
+                        {inProgressCount > 0 && (
+                          <Badge variant="warning">{inProgressCount} đang thi</Badge>
+                        )}
                         {!isSelf && (
                           <button
                             type="button"
-                            disabled={togglingActiveId === user.userId}
+                            disabled={togglingActiveId === user.userId || Boolean(deactivateReason)}
                             onClick={() => void handleToggleActive(user)}
-                            className={`px-2.5 py-1.5 text-xs font-semibold rounded-xl inline-flex items-center gap-1 transition-colors disabled:opacity-50 ${
+                            title={
+                              deactivateReason ??
+                              (user.isActive === false
+                                ? 'Kích hoạt lại tài khoản'
+                                : 'Vô hiệu hóa tài khoản')
+                            }
+                            className={`px-2.5 py-1.5 text-xs font-semibold rounded-xl inline-flex items-center gap-1 transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
                               user.isActive === false
                                 ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
                                 : 'text-amber-700 bg-amber-50 hover:bg-amber-100'
@@ -687,24 +737,31 @@ const AdminUsers: React.FC = () => {
                         </button>
                         <button
                           type="button"
+                          disabled={isSelf}
                           onClick={() => openEdit(user)}
-                          aria-label={`Chỉnh sửa tài khoản ${user.username}`}
-                          className="w-9 h-9 flex items-center justify-center text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                          aria-label={
+                            isSelf
+                              ? 'Không thể chỉnh sửa tài khoản đang đăng nhập'
+                              : `Chỉnh sửa tài khoản ${user.username}`
+                          }
+                          title={
+                            isSelf
+                              ? 'Không thể chỉnh sửa tài khoản đang đăng nhập'
+                              : 'Chỉnh sửa'
+                          }
+                          className="w-9 h-9 flex items-center justify-center text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-xl transition-colors disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-blue-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
                         >
                           <Edit2 size={15} aria-hidden="true" />
                         </button>
                         <button
                           type="button"
-                          disabled={isSelf}
-                          onClick={() => setDeleteTarget(user)}
-                          aria-label={
-                            isSelf
-                              ? 'Không thể xóa tài khoản đang đăng nhập'
-                              : `Xóa tài khoản ${user.username}`
-                          }
-                          title={
-                            isSelf ? 'Không thể xóa tài khoản đang đăng nhập' : 'Xóa người dùng'
-                          }
+                          disabled={Boolean(deleteReason)}
+                          onClick={() => {
+                            setDeleteConfirmAck(false);
+                            setDeleteTarget(user);
+                          }}
+                          aria-label={deleteReason ?? `Xóa tài khoản ${user.username}`}
+                          title={deleteReason ?? 'Xóa người dùng'}
                           className="w-9 h-9 flex items-center justify-center text-red-600 bg-red-50 hover:bg-red-100 rounded-xl transition-colors disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
                         >
                           <Trash2 size={15} aria-hidden="true" />
@@ -767,6 +824,9 @@ const AdminUsers: React.FC = () => {
                     {paginatedUsers.map((user) => {
                       const isSelf = isSelfUser(user);
                       const isAdminRole = user.role === 'Admin';
+                      const deactivateReason = getDeactivateBlockReason(user);
+                      const deleteReason = getDeleteBlockReason(user);
+                      const inProgressCount = user.inProgressAttemptCount ?? 0;
                       return (
                         <tr key={user.userId} className="hover:bg-surface-bg/80 transition-colors">
                           <td className="px-6 py-3.5 whitespace-nowrap">
@@ -815,9 +875,14 @@ const AdminUsers: React.FC = () => {
                             </Badge>
                           </td>
                           <td className="px-6 py-3.5 whitespace-nowrap">
-                            <Badge variant={user.isActive === false ? 'danger' : 'success'} dot>
-                              {user.isActive === false ? 'Đã vô hiệu hóa' : 'Hoạt động'}
-                            </Badge>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge variant={user.isActive === false ? 'danger' : 'success'} dot>
+                                {user.isActive === false ? 'Đã vô hiệu hóa' : 'Hoạt động'}
+                              </Badge>
+                              {inProgressCount > 0 && (
+                                <Badge variant="warning">{inProgressCount} đang thi</Badge>
+                              )}
+                            </div>
                           </td>
                           <td className="px-6 py-3.5 whitespace-nowrap text-sm text-slate-600 tabular-nums">
                             {new Date(user.createdAt).toLocaleDateString('vi-VN')}
@@ -827,14 +892,15 @@ const AdminUsers: React.FC = () => {
                               {!isSelf && (
                                 <button
                                   type="button"
-                                  disabled={togglingActiveId === user.userId}
+                                  disabled={togglingActiveId === user.userId || Boolean(deactivateReason)}
                                   onClick={() => void handleToggleActive(user)}
                                   title={
-                                    user.isActive === false
+                                    deactivateReason ??
+                                    (user.isActive === false
                                       ? 'Kích hoạt lại tài khoản'
-                                      : 'Vô hiệu hóa tài khoản'
+                                      : 'Vô hiệu hóa tài khoản')
                                   }
-                                  className={`h-8 px-2.5 inline-flex items-center gap-1 text-xs font-semibold rounded-lg transition-colors disabled:opacity-50 ${
+                                  className={`h-8 px-2.5 inline-flex items-center gap-1 text-xs font-semibold rounded-lg transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
                                     user.isActive === false
                                       ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
                                       : 'text-amber-800 bg-amber-50 hover:bg-amber-100'
@@ -859,27 +925,31 @@ const AdminUsers: React.FC = () => {
                               </button>
                               <button
                                 type="button"
+                                disabled={isSelf}
                                 onClick={() => openEdit(user)}
-                                aria-label={`Chỉnh sửa tài khoản ${user.username}`}
-                                title="Chỉnh sửa"
-                                className="w-8 h-8 inline-flex items-center justify-center text-blue-700 hover:bg-blue-50 rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+                                aria-label={
+                                  isSelf
+                                    ? 'Không thể chỉnh sửa tài khoản đang đăng nhập'
+                                    : `Chỉnh sửa tài khoản ${user.username}`
+                                }
+                                title={
+                                  isSelf
+                                    ? 'Không thể chỉnh sửa tài khoản đang đăng nhập'
+                                    : 'Chỉnh sửa'
+                                }
+                                className="w-8 h-8 inline-flex items-center justify-center text-blue-700 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
                               >
                                 <Edit2 size={15} aria-hidden="true" />
                               </button>
                               <button
                                 type="button"
-                                disabled={isSelf}
-                                onClick={() => setDeleteTarget(user)}
-                                aria-label={
-                                  isSelf
-                                    ? 'Không thể xóa tài khoản đang đăng nhập'
-                                    : `Xóa tài khoản ${user.username}`
-                                }
-                                title={
-                                  isSelf
-                                    ? 'Không thể xóa tài khoản đang đăng nhập'
-                                    : 'Xóa người dùng'
-                                }
+                                disabled={Boolean(deleteReason)}
+                                onClick={() => {
+                                  setDeleteConfirmAck(false);
+                                  setDeleteTarget(user);
+                                }}
+                                aria-label={deleteReason ?? `Xóa tài khoản ${user.username}`}
+                                title={deleteReason ?? 'Xóa người dùng'}
                                 className="w-8 h-8 inline-flex items-center justify-center text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
                               >
                                 <Trash2 size={15} aria-hidden="true" />
@@ -1474,14 +1544,77 @@ const AdminUsers: React.FC = () => {
         {/* Confirm Dialog: Xóa người dùng */}
         <ConfirmDialog
           isOpen={deleteTarget !== null}
-          onClose={() => !deleting && setDeleteTarget(null)}
+          onClose={() => {
+            if (deleting) return;
+            setDeleteTarget(null);
+            setDeleteConfirmAck(false);
+          }}
           onConfirm={confirmDelete}
-          title={deleteTarget ? `Xóa tài khoản @${deleteTarget.username}?` : 'Xóa người dùng?'}
-          description="Tài khoản này sẽ bị xóa vĩnh viễn khỏi hệ thống và không thể khôi phục."
-          confirmLabel="Xóa tài khoản"
+          title={deleteTarget ? `Xóa vĩnh viễn @${deleteTarget.username}?` : 'Xóa người dùng?'}
+          description={
+            deleteTarget ? (
+              <div className="space-y-3">
+                <p>
+                  Tài khoản <strong>@{deleteTarget.username}</strong> đang ở trạng thái vô hiệu hóa, không có bài thi đang làm dở và không thuộc đợt giao đề còn hiệu lực.
+                </p>
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-900 space-y-1">
+                  <p className="font-bold">Lưu ý dữ liệu bị ảnh hưởng khi xóa vĩnh viễn:</p>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {(deleteTarget.attemptCount ?? 0) > 0 && (
+                      <li>
+                        Xóa <strong>{deleteTarget.attemptCount}</strong> lượt làm bài, đáp án, snapshot và tiến độ câu sai
+                      </li>
+                    )}
+                    {(deleteTarget.activeGroupCount ?? 0) > 0 && (
+                      <li>
+                        Rút khỏi <strong>{deleteTarget.activeGroupCount}</strong> nhóm học viên hiện tại (các nhóm vẫn giữ tối thiểu 2 thành viên)
+                      </li>
+                    )}
+                    {(deleteTarget.pastAssignmentCount ?? 0) > 0 && (
+                      <li>
+                        Xóa lịch sử tham gia <strong>{deleteTarget.pastAssignmentCount}</strong> đợt giao đề đã hủy / đã hết hạn
+                      </li>
+                    )}
+                    {((deleteTarget.ownedGroupCount ?? 0) > 0 ||
+                      (deleteTarget.ownedAssignmentCount ?? 0) > 0) && (
+                      <li>
+                        Chuyển quyền sở hữu{' '}
+                        {(deleteTarget.ownedGroupCount ?? 0) > 0
+                          ? `${deleteTarget.ownedGroupCount} nhóm`
+                          : ''}
+                        {(deleteTarget.ownedGroupCount ?? 0) > 0 &&
+                        (deleteTarget.ownedAssignmentCount ?? 0) > 0
+                          ? ' và '
+                          : ''}
+                        {(deleteTarget.ownedAssignmentCount ?? 0) > 0
+                          ? `${deleteTarget.ownedAssignmentCount} đợt giao đề`
+                          : ''}{' '}
+                        sang tài khoản Admin của bạn
+                      </li>
+                    )}
+                    <li>Xóa thông báo cá nhân và lịch sử trò chuyện AI của tài khoản này</li>
+                  </ul>
+                </div>
+                <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={deleteConfirmAck}
+                    onChange={(e) => setDeleteConfirmAck(e.target.checked)}
+                    disabled={deleting}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-red-600 focus:ring-red-500"
+                  />
+                  <span>
+                    Tôi hiểu hành động này không thể hoàn tác và đồng ý xóa vĩnh viễn tài khoản này.
+                  </span>
+                </label>
+              </div>
+            ) : null
+          }
+          confirmLabel="Xóa vĩnh viễn"
           cancelLabel="Hủy"
           variant="danger"
           loading={deleting}
+          confirmDisabled={!deleteConfirmAck}
         />
 
         <ExcelUserImportModal

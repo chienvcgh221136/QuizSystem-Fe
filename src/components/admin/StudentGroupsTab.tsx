@@ -130,6 +130,11 @@ const StudentGroupsTab: React.FC<StudentGroupsTabProps> = ({ users, onToast }) =
         });
         onToast({ message: `Đã cập nhật nhóm "${groupForm.name.trim()}".`, variant: 'success' });
       } else {
+        if (initialSelectedUserIds.length < 2) {
+          setGroupFormError('Mỗi nhóm học viên bắt buộc phải có ít nhất 2 thành viên.');
+          setSavingGroup(false);
+          return;
+        }
         await studentGroupsApi.create({
           name: groupForm.name.trim(),
           description: groupForm.description.trim() || undefined,
@@ -421,8 +426,11 @@ const StudentGroupsTab: React.FC<StudentGroupsTabProps> = ({ users, onToast }) =
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-xs font-bold text-slate-700">
-                  Chọn học viên ban đầu ({initialSelectedUserIds.length} đã chọn)
+                  Chọn học viên ban đầu ({initialSelectedUserIds.length} đã chọn) <span className="text-red-500">*</span>
                 </label>
+                <span className="text-[11px] font-semibold text-slate-500">
+                  Tối thiểu 2 thành viên
+                </span>
               </div>
               <input
                 type="text"
@@ -545,9 +553,16 @@ const StudentGroupsTab: React.FC<StudentGroupsTabProps> = ({ users, onToast }) =
 
             {/* Danh sách thành viên hiện tại */}
             <div>
-              <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                Thành viên hiện tại ({managingGroup.members.length})
-              </h4>
+              <div className="flex items-center justify-between mb-2">
+                <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  Thành viên hiện tại ({managingGroup.members.length})
+                </h4>
+                {managingGroup.members.length <= 2 && (
+                  <span className="text-[11px] font-medium text-amber-700">
+                    Nhóm cần tối thiểu 2 thành viên (không thể gỡ thêm)
+                  </span>
+                )}
+              </div>
               {managingGroup.members.length === 0 ? (
                 <p className="text-xs text-slate-500 py-4 text-center border border-dashed border-slate-200 rounded-xl">
                   Nhóm chưa có thành viên nào.
@@ -570,11 +585,16 @@ const StudentGroupsTab: React.FC<StudentGroupsTabProps> = ({ users, onToast }) =
                       </div>
                       <button
                         type="button"
-                        disabled={busyMemberAction}
+                        disabled={busyMemberAction || managingGroup.members.length <= 2}
                         onClick={() =>
                           void handleRemoveMember(m.userId, m.fullName || m.username || `#${m.userId}`)
                         }
-                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-red-200 text-red-600 text-xs font-semibold hover:bg-red-50 disabled:opacity-50"
+                        title={
+                          managingGroup.members.length <= 2
+                            ? 'Nhóm học viên bắt buộc phải có ít nhất 2 thành viên'
+                            : 'Gỡ khỏi nhóm'
+                        }
+                        className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-red-200 text-red-600 text-xs font-semibold hover:bg-red-50 disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <UserMinus size={13} />
                         <span>Gỡ</span>

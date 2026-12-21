@@ -45,7 +45,9 @@ export interface AdminExamItem {
   approvedByName?: string | null;
   questionCount?: number;
   attemptCount?: number;
+  inProgressAttemptCount?: number;
   activeAssignmentCount?: number;
+  totalAssignmentCount?: number;
 }
 
 export interface AssignmentScheduleSummary {
@@ -268,7 +270,8 @@ export const examsApi = {
   archive: (id: number) => api.post(`/Exams/${id}/archive`),
   restore: (id: number) => api.post(`/Exams/${id}/restore`),
   clone: (id: number) => api.post<CloneExamResponse>(`/Exams/${id}/clone`),
-  delete: (id: number) => api.delete(`/Exams/${id}`),
+  delete: (id: number, options?: { force?: boolean }) =>
+    api.delete(`/Exams/${id}`, options?.force ? { params: { force: true } } : undefined),
   addQuestion: (examId: number, questionId: number, index?: number) =>
     api.post(`/Exams/${examId}/questions/${questionId}`, null, {
       params: index !== undefined ? { index } : undefined,
