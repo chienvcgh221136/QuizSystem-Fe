@@ -250,6 +250,7 @@ const AdminExams: React.FC = () => {
   const [restoreTarget, setRestoreTarget] = useState<Exam | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Exam | null>(null);
+  const [deleteConfirmAck, setDeleteConfirmAck] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [exportingId, setExportingId] = useState<number | null>(null);
   const [cloningId, setCloningId] = useState<number | null>(null);
@@ -864,9 +865,13 @@ const AdminExams: React.FC = () => {
     if (!archiveTarget) return;
     setArchiving(true);
     try {
-      await examsApi.archive(archiveTarget.examId);
+      const res = await examsApi.archive(archiveTarget.examId);
+      const msg =
+        typeof res?.data?.message === 'string' && res.data.message.trim()
+          ? res.data.message
+          : 'Đã chuyển đề thi vào Kho lưu trữ.';
       setArchiveTarget(null);
-      setToast({ message: 'Đã chuyển đề thi vào Kho lưu trữ.', variant: 'success' });
+      setToast({ message: msg, variant: 'success' });
       await refresh();
     } catch (e) {
       console.error(e);
@@ -901,13 +906,33 @@ const AdminExams: React.FC = () => {
     }
   };
 
+  const deleteTargetAttempts = deleteTarget?.attemptCount ?? 0;
+  const deleteTargetAssignments =
+    deleteTarget?.totalAssignmentCount ?? deleteTarget?.activeAssignmentCount ?? 0;
+  const deleteTargetHasHistory = Boolean(
+    deleteTarget && (deleteTargetAttempts > 0 || deleteTargetAssignments > 0)
+  );
+  const isForceDeleteTarget = Boolean(
+    deleteTarget && deleteTarget.status === 'Archived' && deleteTargetHasHistory
+  );
+
   const confirmDelete = async () => {
     if (!deleteTarget) return;
+    if (isForceDeleteTarget && !deleteConfirmAck) return;
     setDeleting(true);
     try {
-      await examsApi.delete(deleteTarget.examId);
+      await examsApi.delete(
+        deleteTarget.examId,
+        isForceDeleteTarget ? { force: true } : undefined
+      );
       setDeleteTarget(null);
-      setToast({ message: 'Đã xóa đề thi.', variant: 'success' });
+      setDeleteConfirmAck(false);
+      setToast({
+        message: isForceDeleteTarget
+          ? 'Đã xóa vĩnh viễn đề thi cùng toàn bộ lịch sử liên quan.'
+          : 'Đã xóa đề thi.',
+        variant: 'success',
+      });
       if (exams.length === 1 && currentPage > 1) {
         setCurrentPage((p) => p - 1);
       } else {
@@ -916,6 +941,7 @@ const AdminExams: React.FC = () => {
     } catch (e) {
       console.error(e);
       setDeleteTarget(null);
+      setDeleteConfirmAck(false);
       setToast({
         message: getApiErrorMessage(e, 'Không thể xóa đề thi. Vui lòng thử lại.'),
         variant: 'error',
@@ -1392,7 +1418,11 @@ const AdminExams: React.FC = () => {
                 const qCount = exam.questionCount ?? 0;
                 const hasKnownAttemptCount = typeof exam.attemptCount === 'number';
                 const attempts = exam.attemptCount ?? 0;
+                const inProgressAttempts = exam.inProgressAttemptCount ?? 0;
+                const totalAssignments = exam.totalAssignmentCount ?? exam.activeAssignmentCount ?? 0;
                 const hasAttempts = attempts > 0;
+                const hasAssignments = totalAssignments > 0;
+                const hasHistory = hasAttempts || hasAssignments;
                 const hasValidQuestionCount =
                   qCount >= MIN_QUESTION_COUNT && qCount <= MAX_QUESTION_COUNT;
                 const hasValidTimeLimit =
@@ -1586,7 +1616,7 @@ const AdminExams: React.FC = () => {
                   );
                 }
 
-                if (!hasAttempts) {
+                if (!hasHistory) {
                   dangerItems.push({
                     id: 'delete',
                     label: exam.status === 'Archived' ? 'Xóa vĩnh viễn' : 'Xóa đề thi',
@@ -1594,13 +1624,55 @@ const AdminExams: React.FC = () => {
                     icon: <DeleteTrashIcon size={20} />,
                     plainIcon: true,
                     tone: 'danger',
-                    onSelect: () => setDeleteTarget(exam),
+                    onSelect: () => {
+                      setDeleteConfirmAck(false);
+                      setDeleteTarget(exam);
+                    },
                   });
-                } else if (hasKnownAttemptCount) {
+                } else if (exam.status === 'Archived') {
+                  if (inProgressAttempts > 0) {
+                    dangerItems.push({
+                      id: 'delete',
+                      label: 'Xóa vĩnh viễn',
+                      description: `Đang có ${inProgressAttempts} người làm bài — chưa thể xóa`,
+                      icon: <DeleteTrashIcon size={20} />,
+                      plainIcon: true,
+                      trailingIcon: <MenuItemLockIcon size={13} />,
+                      tone: 'danger',
+                      disabled: true,
+                      onSelect: () => {},
+                    });
+                  } else {
+                    const historySummary =
+                      hasAttempts && hasAssignments
+                        ? `Xóa kèm ${attempts} lượt thi & ${totalAssignments} đợt giao`
+                        : hasAttempts
+                          ? `Xóa kèm ${attempts} lượt thi đã kết thúc`
+                          : `Xóa kèm ${totalAssignments} đợt giao đề`;
+                    dangerItems.push({
+                      id: 'delete',
+                      label: 'Xóa vĩnh viễn',
+                      description: historySummary,
+                      icon: <DeleteTrashIcon size={20} />,
+                      plainIcon: true,
+                      tone: 'danger',
+                      onSelect: () => {
+                        setDeleteConfirmAck(false);
+                        setDeleteTarget(exam);
+                      },
+                    });
+                  }
+                } else if (hasKnownAttemptCount || hasAssignments) {
+                  const lockedDescription =
+                    inProgressAttempts > 0
+                      ? `Đang có ${inProgressAttempts} người làm bài — hãy Lưu trữ trước`
+                      : hasAttempts
+                        ? `Đã có ${attempts} lượt thi — Lưu trữ trước khi xóa`
+                        : `Đã có ${totalAssignments} đợt giao — Lưu trữ trước khi xóa`;
                   dangerItems.push({
                     id: 'delete',
-                    label: exam.status === 'Archived' ? 'Xóa vĩnh viễn' : 'Xóa đề thi',
-                    description: `Đã có ${attempts} lượt thi — dùng Lưu trữ`,
+                    label: 'Xóa đề thi',
+                    description: lockedDescription,
                     icon: <DeleteTrashIcon size={20} />,
                     plainIcon: true,
                     trailingIcon: <MenuItemLockIcon size={13} />,
@@ -1609,10 +1681,7 @@ const AdminExams: React.FC = () => {
                     onSelect: () => {},
                   });
                 } else {
-                  menuFooterNote =
-                    exam.status === 'Archived'
-                      ? `Đã có ${attempts} lượt thi · Không thể xóa để bảo toàn lịch sử.`
-                      : `Đã có ${attempts} lượt thi · Không thể xóa, hãy dùng Lưu trữ.`;
+                  menuFooterNote = `Đã có ${attempts} lượt thi · Hãy Lưu trữ trước khi xóa.`;
                 }
 
                 return (
@@ -1704,6 +1773,11 @@ const AdminExams: React.FC = () => {
                               {attempts} lượt thi
                             </span>
                           </span>
+                          {inProgressAttempts > 0 && (
+                            <Badge variant="warning" className="qc-exm-badge">
+                              {inProgressAttempts} đang thi
+                            </Badge>
+                          )}
                         </div>
 
                         {/* Secondary Audit Metadata */}
@@ -2861,10 +2935,21 @@ const AdminExams: React.FC = () => {
         title="Chuyển đề thi vào Kho lưu trữ?"
         description={
           archiveTarget ? (
-            <p>
-              Đề <strong>{stripCreatedByAI(archiveTarget.title)}</strong> sẽ được chuyển sang trạng thái{' '}
-              <strong>Lưu trữ</strong>, ẩn khỏi danh sách đề thi mới nhưng vẫn giữ nguyên toàn bộ kết quả và lịch sử thi của học viên.
-            </p>
+            <div className="space-y-2.5">
+              <p>
+                Đề <strong>{stripCreatedByAI(archiveTarget.title)}</strong> sẽ được chuyển sang trạng thái{' '}
+                <strong>Lưu trữ</strong>, ẩn khỏi danh sách đề thi mới và chặn học viên bắt đầu lượt thi mới.
+              </p>
+              {(archiveTarget.inProgressAttemptCount ?? 0) > 0 ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  Hiện có <strong>{archiveTarget.inProgressAttemptCount}</strong> học viên đang làm bài. Họ vẫn có thể hoàn thành bài thi hiện tại; sau khi không còn ai đang làm, bạn có thể xóa vĩnh viễn đề này trong Kho lưu trữ.
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  Trong Kho lưu trữ, bạn có thể khôi phục về Bản nháp hoặc xóa vĩnh viễn đề thi khi không có ai đang làm bài.
+                </p>
+              )}
+            </div>
           ) : null
         }
         confirmLabel="Lưu trữ"
@@ -2896,22 +2981,66 @@ const AdminExams: React.FC = () => {
       {/* Confirm Dialog: Xóa đề thi */}
       <ConfirmDialog
         isOpen={Boolean(deleteTarget)}
-        onClose={() => !deleting && setDeleteTarget(null)}
+        onClose={() => {
+          if (deleting) return;
+          setDeleteTarget(null);
+          setDeleteConfirmAck(false);
+        }}
         onConfirm={confirmDelete}
-        title="Xóa đề thi này?"
+        title={isForceDeleteTarget ? 'Xóa vĩnh viễn đề thi và lịch sử?' : 'Xóa đề thi này?'}
         description={
           deleteTarget ? (
-            <div className="space-y-1.5">
-              <p>
-                Đề <strong>{stripCreatedByAI(deleteTarget.title)}</strong> (chưa có lượt thi nào) và các liên kết câu hỏi sẽ bị xóa vĩnh viễn.
-              </p>
-            </div>
+            isForceDeleteTarget ? (
+              <div className="space-y-3">
+                <p>
+                  Đề <strong>{stripCreatedByAI(deleteTarget.title)}</strong> đang ở Kho lưu trữ và không có học viên nào đang làm bài.
+                </p>
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-900 space-y-1">
+                  <p className="font-bold">Dữ liệu sẽ bị xóa vĩnh viễn và không thể khôi phục:</p>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {deleteTargetAttempts > 0 && (
+                      <li>
+                        <strong>{deleteTargetAttempts}</strong> lượt làm bài đã kết thúc (bài làm, đáp án, snapshot và điểm số)
+                      </li>
+                    )}
+                    {deleteTargetAssignments > 0 && (
+                      <li>
+                        <strong>{deleteTargetAssignments}</strong> đợt giao đề và lịch sử cấp quyền liên quan
+                      </li>
+                    )}
+                    <li>Các thông báo gắn với đề thi này</li>
+                  </ul>
+                  <p className="pt-1 text-[11px] text-red-800/90">
+                    Ngân hàng câu hỏi gốc (QuestionBank) vẫn được giữ nguyên.
+                  </p>
+                </div>
+                <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={deleteConfirmAck}
+                    onChange={(e) => setDeleteConfirmAck(e.target.checked)}
+                    disabled={deleting}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-red-600 focus:ring-red-500"
+                  />
+                  <span>
+                    Tôi hiểu hành động này không thể hoàn tác và đồng ý xóa vĩnh viễn toàn bộ lịch sử liên quan.
+                  </span>
+                </label>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <p>
+                  Đề <strong>{stripCreatedByAI(deleteTarget.title)}</strong> (chưa có lượt thi nào) và các liên kết câu hỏi sẽ bị xóa vĩnh viễn.
+                </p>
+              </div>
+            )
           ) : null
         }
-        confirmLabel="Xóa đề thi"
+        confirmLabel={isForceDeleteTarget ? 'Xóa vĩnh viễn' : 'Xóa đề thi'}
         cancelLabel="Hủy"
         variant="danger"
         loading={deleting}
+        confirmDisabled={isForceDeleteTarget && !deleteConfirmAck}
       />
       <ExamAssignmentsModal
         exam={assigningExam}

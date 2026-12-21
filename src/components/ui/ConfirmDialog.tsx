@@ -14,6 +14,7 @@ export interface ConfirmDialogProps {
   cancelLabel?: string;
   variant?: ConfirmDialogVariant;
   loading?: boolean;
+  confirmDisabled?: boolean;
 }
 
 const VARIANT_CONFIG: Record<
@@ -55,6 +56,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   cancelLabel = 'Hủy',
   variant = 'primary',
   loading = false,
+  confirmDisabled = false,
 }) => {
   const { iconBg, iconColor, confirmBtn, Icon } = VARIANT_CONFIG[variant];
 
@@ -80,8 +82,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
           <button
             type="button"
             onClick={() => void onConfirm()}
-            disabled={loading}
-            className={`w-full sm:w-auto px-5 py-2.5 rounded-xl text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 disabled:opacity-60 focus:outline-none focus-visible:ring-2 ${confirmBtn}`}
+            disabled={loading || confirmDisabled}
+            className={`w-full sm:w-auto px-5 py-2.5 rounded-xl text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 ${confirmBtn}`}
           >
             {loading && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
             <span>{confirmLabel}</span>
