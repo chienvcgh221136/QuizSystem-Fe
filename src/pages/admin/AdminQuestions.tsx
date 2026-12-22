@@ -579,29 +579,6 @@ const AdminQuestions: React.FC = () => {
     setShowModal(true);
   };
 
-  const openDuplicate = (q: Question) => {
-    setImageUploadError('');
-    setFormError('');
-    setLockedForkCandidate(null);
-    setActiveOptionIdx(0);
-    setEditingQ(null);
-    const normalizedCorrect = (q.correctOption || 'A').trim().toUpperCase();
-    const correctIdx = Math.max(0, Math.min(3, normalizedCorrect.charCodeAt(0) - 65));
-    const hasCategoryInList = Boolean(q.category && categories.includes(q.category));
-    setUseCustomCategory(!hasCategoryInList && Boolean(q.category));
-    setCustomCategory(!hasCategoryInList ? q.category || '' : '');
-    setForm({
-      content: `${q.content} (Bản sao)`,
-      category: hasCategoryInList ? q.category : '',
-      level: q.level || 'Sơ cấp',
-      options: [q.optionA || '', q.optionB || '', q.optionC || '', q.optionD || ''],
-      correctOption: correctIdx,
-      explanation: q.explanation || '',
-      imageUrl: '',
-    });
-    setShowModal(true);
-  };
-
   const openCreate = () => {
     setImageUploadError('');
     setFormError('');
@@ -1283,15 +1260,6 @@ const AdminQuestions: React.FC = () => {
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => openDuplicate(q)}
-                          aria-label={`Nhân bản câu hỏi ${q.questionId}`}
-                          title="Nhân bản câu hỏi"
-                          className="w-9 h-9 flex items-center justify-center text-slate-600 hover:text-primary hover:bg-primary-light/70 rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                        >
-                          <Copy size={15} aria-hidden="true" />
-                        </button>
                         <button
                           type="button"
                           onClick={() => openEdit(q)}

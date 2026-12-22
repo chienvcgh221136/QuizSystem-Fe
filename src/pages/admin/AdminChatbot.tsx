@@ -181,6 +181,7 @@ interface AttachedFile {
   imageUrls?: string[];  // Ảnh upload lên Cloudinary
   imageMap?: Record<string, string>;
   isLikelyScanned?: boolean;
+  suggestedCategory?: string | null;
 }
 
 const repairTruncatedJson = (json: string) => {
@@ -745,9 +746,14 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
         imageUrls?: string[];
         imageMap?: Record<string, string>;
         isLikelyScanned?: boolean;
+        suggestedCategory?: string | null;
       };
       const imgs = data.imageUrls ?? [];
       const charCount = data.charCount ?? (data.text?.length || 0);
+      const suggestedCat =
+        typeof data.suggestedCategory === 'string' && data.suggestedCategory.trim()
+          ? data.suggestedCategory.trim()
+          : null;
       setAttachedFile({
         name: data.fileName || file.name,
         file,
@@ -756,10 +762,12 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
         imageUrls: imgs,
         imageMap: data.imageMap ?? {},
         isLikelyScanned: Boolean(data.isLikelyScanned),
+        suggestedCategory: suggestedCat,
       });
       const imgMsg = imgs.length > 0 ? ` · ${imgs.length} ảnh` : '';
+      const catMsg = suggestedCat ? ` · Chủ đề: ${suggestedCat}` : '';
       showToast(
-        `Đã đính kèm tài liệu "${data.fileName || file.name}" (${Math.max(1, Math.round(charCount / 1000))}K ký tự${imgMsg}).`,
+        `Đã đính kèm tài liệu "${data.fileName || file.name}" (${Math.max(1, Math.round(charCount / 1000))}K ký tự${imgMsg}${catMsg}).`,
         'success'
       );
     } catch (err: unknown) {
@@ -815,8 +823,8 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
       const importRes = await chatbotApi.importFileDraft({
         fileName,
         title: baseTitle,
-        category: fileImportCategory.trim() || 'Chung',
-        level: fileImportLevel || 'Trung cấp',
+        category: fileImportCategory.trim() || undefined,
+        level: fileImportLevel || undefined,
         timeLimit: suggestedTime,
         questions: normalizedQuestions,
       });
@@ -1880,7 +1888,8 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                   <span className="attached-file-name">{attachedFile.name}</span>
                   <span className="attached-file-meta">
                     ({Math.round(attachedFile.charCount / 1000)}K ký tự
-                    {attachedFile.imageUrls && attachedFile.imageUrls.length > 0 && ` · ${attachedFile.imageUrls.length} ảnh`})
+                    {attachedFile.imageUrls && attachedFile.imageUrls.length > 0 && ` · ${attachedFile.imageUrls.length} ảnh`}
+                    {attachedFile.suggestedCategory && ` · Chủ đề: ${attachedFile.suggestedCategory}`})
                   </span>
                   <button
                     type="button"
@@ -1909,7 +1918,11 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                       maxLength={50}
                       value={fileImportCategory}
                       onChange={e => setFileImportCategory(e.target.value)}
-                      placeholder="Tự nhận diện (VD: C#, Toán...)"
+                      placeholder={
+                        attachedFile.suggestedCategory
+                          ? `Tự nhận diện: ${attachedFile.suggestedCategory}`
+                          : 'Tự nhận diện (VD: C#, Toán...)'
+                      }
                       className="w-full px-2.5 py-1.5 rounded-lg border border-surface-border bg-surface-bg text-xs text-slate-900 focus:bg-surface-card focus:outline-none focus:border-primary"
                     />
                   </div>
