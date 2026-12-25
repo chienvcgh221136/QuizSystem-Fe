@@ -61,6 +61,8 @@ interface Question {
   correctOption?: string;
   explanation?: string;
   imageUrl?: string;
+  isDuplicate?: boolean;
+  duplicateOfQuestionId?: number | null;
 }
 
 type SortOrder = 'newest' | 'oldest';
@@ -154,6 +156,7 @@ const AdminQuestions: React.FC = () => {
   const [selectedLevel, setSelectedLevel] = useState('All');
   const [onlyWithImage, setOnlyWithImage] = useState(false);
   const [onlyMissingExplanation, setOnlyMissingExplanation] = useState(false);
+  const [onlyDuplicates, setOnlyDuplicates] = useState(false);
   const [sortOrder, setSortOrder] = useState<SortOrder>('newest');
   const [viewMode, setViewMode] = useState<ViewMode>('detailed');
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
@@ -672,6 +675,7 @@ const AdminQuestions: React.FC = () => {
     let hard = 0;
     let withImage = 0;
     let missingExplanation = 0;
+    let duplicateCount = 0;
     const catCounts: Record<string, number> = {};
 
     for (const q of questions) {
@@ -681,6 +685,7 @@ const AdminQuestions: React.FC = () => {
 
       if (q.imageUrl) withImage += 1;
       if (!q.explanation || !q.explanation.trim()) missingExplanation += 1;
+      if (q.isDuplicate) duplicateCount += 1;
 
       const cat = q.category?.trim();
       if (cat) {
@@ -695,6 +700,7 @@ const AdminQuestions: React.FC = () => {
       hard,
       withImage,
       missingExplanation,
+      duplicateCount,
       catCounts,
     };
   }, [questions]);
@@ -706,6 +712,7 @@ const AdminQuestions: React.FC = () => {
       if (selectedLevel !== 'All' && q.level !== selectedLevel) return false;
       if (onlyWithImage && !q.imageUrl) return false;
       if (onlyMissingExplanation && q.explanation && q.explanation.trim()) return false;
+      if (onlyDuplicates && !q.isDuplicate) return false;
       if (!qLower) return true;
 
       return (
@@ -723,7 +730,16 @@ const AdminQuestions: React.FC = () => {
     return [...filtered].sort((a, b) =>
       sortOrder === 'oldest' ? a.questionId - b.questionId : b.questionId - a.questionId
     );
-  }, [questions, search, selectedCat, selectedLevel, onlyWithImage, onlyMissingExplanation, sortOrder]);
+  }, [
+    questions,
+    search,
+    selectedCat,
+    selectedLevel,
+    onlyWithImage,
+    onlyMissingExplanation,
+    onlyDuplicates,
+    sortOrder,
+  ]);
 
   const exportMatchCount = useMemo(() => {
     if (exportAll) return questions.length;
@@ -753,7 +769,8 @@ const AdminQuestions: React.FC = () => {
     selectedCat !== 'All' ||
     selectedLevel !== 'All' ||
     onlyWithImage ||
-    onlyMissingExplanation;
+    onlyMissingExplanation ||
+    onlyDuplicates;
 
   const resetFilters = () => {
     setSearch('');
@@ -761,6 +778,7 @@ const AdminQuestions: React.FC = () => {
     setSelectedLevel('All');
     setOnlyWithImage(false);
     setOnlyMissingExplanation(false);
+    setOnlyDuplicates(false);
     setCurrentPage(1);
   };
 
@@ -870,6 +888,36 @@ const AdminQuestions: React.FC = () => {
             ]}
           />
         </section>
+
+        {/* Duplicate Warning Banner */}
+        {!loading && summaryStats.duplicateCount > 0 && (
+          <div
+            role="status"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-2xl border border-rose-200 bg-rose-50/80 text-rose-900 shadow-sm"
+          >
+            <div className="flex items-start gap-2.5 text-xs sm:text-sm">
+              <AlertCircle size={18} className="text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="leading-relaxed">
+                Phát hiện <strong className="tabular-nums">{summaryStats.duplicateCount}</strong> câu hỏi trùng nội dung trong Ngân hàng câu hỏi. Trợ lý AI tạo đề sẽ tự động loại các câu trùng này khi tính tồn kho và bốc đề.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setOnlyDuplicates((v) => !v);
+                setCurrentPage(1);
+              }}
+              className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 ${
+                onlyDuplicates
+                  ? 'bg-rose-600 text-white border-rose-600'
+                  : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-100'
+              }`}
+            >
+              <Copy size={13} aria-hidden="true" />
+              <span>{onlyDuplicates ? 'Đang lọc câu trùng' : `Lọc ${summaryStats.duplicateCount} câu trùng`}</span>
+            </button>
+          </div>
+        )}
 
         {/* Unified Filter & View Bar */}
         <div className="bg-surface-card border border-surface-border rounded-2xl p-4 shadow-sm flex flex-col gap-3.5">
@@ -1015,6 +1063,32 @@ const AdminQuestions: React.FC = () => {
                 </span>
               </button>
 
+              {(summaryStats.duplicateCount > 0 || onlyDuplicates) && (
+                <button
+                  type="button"
+                  aria-pressed={onlyDuplicates}
+                  onClick={() => {
+                    setOnlyDuplicates((v) => !v);
+                    setCurrentPage(1);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 ${
+                    onlyDuplicates
+                      ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                      : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                  }`}
+                >
+                  <Copy size={12} aria-hidden="true" />
+                  <span>Bị trùng</span>
+                  <span
+                    className={`px-1.5 rounded-full text-[10px] font-bold tabular-nums ${
+                      onlyDuplicates ? 'bg-white/20 text-white' : 'bg-rose-200/70 text-rose-800'
+                    }`}
+                  >
+                    {summaryStats.duplicateCount}
+                  </span>
+                </button>
+              )}
+
               {hasActiveFilters && (
                 <button
                   type="button"
@@ -1140,6 +1214,17 @@ const AdminQuestions: React.FC = () => {
                           ) : (
                             <span className="px-2.5 py-0.5 bg-amber-50/70 text-amber-700 border border-amber-200/80 text-[11px] font-semibold rounded-full">
                               Chưa có giải thích
+                            </span>
+                          )}
+                          {q.isDuplicate && (
+                            <span
+                              className="px-2.5 py-0.5 bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold rounded-full inline-flex items-center gap-1"
+                              title="Câu hỏi trùng nội dung với câu gốc đã tồn tại trong cùng danh mục"
+                            >
+                              <Copy size={11} aria-hidden="true" />
+                              {q.duplicateOfQuestionId
+                                ? `Trùng với #${q.duplicateOfQuestionId}`
+                                : 'Bị trùng nội dung'}
                             </span>
                           )}
                         </div>

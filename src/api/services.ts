@@ -768,11 +768,13 @@ export interface CategoryInventoryDto {
   withImages: number;
   byLevel: Record<string, number>;
   byLevelWithImages: Record<string, number>;
+  duplicateCount?: number;
 }
 
 export interface BankInventoryDto {
   totalValidQuestions: number;
   totalWithImages: number;
+  totalDuplicateQuestions?: number;
   categories: CategoryInventoryDto[];
 }
 

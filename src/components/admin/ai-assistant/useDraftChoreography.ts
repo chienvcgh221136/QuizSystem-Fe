@@ -18,6 +18,7 @@ import {
   hideFloatingBot,
   paintAcrossElement,
   prefersReducedMotion,
+  returnBotHome,
   setBotSpawnFromElement,
 } from './ai-cursor-store';
 import type { AiGuideStep } from './AiGuideOverlay';
@@ -663,12 +664,14 @@ export function useDraftChoreography<
         const steps = showGuide ? buildFinalGuideSteps(nextDraftMeta, totalQuestions.length) : [];
         if (steps.length > 0) {
           setStageMessage('Hoàn tất! Sẵn sàng lưu hoặc xuất bản.');
-          if (!(await flyBotTo(steps[0].el, 'Hoàn tất vẽ đề!', signal, 520))) return;
-          if (!(await sleep(220, signal))) return;
-          hideFloatingBot();
+          if (!(await flyBotTo(steps[0].el, 'Hoàn tất vẽ đề!', signal, 480))) return;
+          if (!(await sleep(200, signal))) return;
           setGuideSteps(steps);
+          setStageMessage('Hoàn tất! Đang quay về vị trí...');
+          await returnBotHome(refs.headerBotRef.current, signal, 560);
         } else {
-          hideFloatingBot();
+          setStageMessage('Hoàn tất! Đang quay về vị trí...');
+          await returnBotHome(refs.headerBotRef.current, signal, 560);
         }
 
         flashDraftRing();
@@ -677,6 +680,9 @@ export function useDraftChoreography<
         if (abortRef.current === controller) {
           abortRef.current = null;
           commitFinalRef.current = null;
+          if (signal.aborted) {
+            hideFloatingBot();
+          }
           resetAllInlinePaintVars();
           setTypingTitle(null);
           setPaintingCard(null);

@@ -9,15 +9,17 @@ import { useSyncExternalStore } from 'react';
 
 const LINGER_MS = 1_800;
 
+export const FLOATING_BOT_SIZE = 54;
+
 export interface AiCursorSnapshot {
   target: HTMLElement | null;
   label: string | null;
-  /** 'glide' = traveling to element; 'paint' = actively sweeping across element like drawing */
-  mode: 'glide' | 'paint';
+  /** 'glide' = traveling to element; 'paint' = actively sweeping across element like drawing; 'return' = flying back home */
+  mode: 'glide' | 'paint' | 'return';
   /** Horizontal stroke progress across target element (0..1) when mode === 'paint' */
   strokeProgress: number;
-  /** Optional origin point used when the mascot first appears so it flies out smoothly */
-  spawnOrigin: { x: number; y: number } | null;
+  /** Optional origin point & scale used when the mascot launches from its header seat */
+  spawnOrigin: { x: number; y: number; scale: number } | null;
 }
 
 let snapshot: AiCursorSnapshot = {
@@ -49,7 +51,11 @@ export function setBotSpawnFromElement(el: HTMLElement | null | undefined): void
   const r = el.getBoundingClientRect();
   snapshot = {
     ...snapshot,
-    spawnOrigin: { x: r.left + r.width / 2, y: r.top + r.height / 2 },
+    spawnOrigin: {
+      x: r.left + (r.width - FLOATING_BOT_SIZE) / 2,
+      y: r.top + (r.height - FLOATING_BOT_SIZE) / 2,
+      scale: Math.max(0.85, Math.min(1.4, r.width / FLOATING_BOT_SIZE)),
+    },
   };
 }
 
@@ -177,6 +183,38 @@ export async function paintAcrossElement(
   });
 }
 
+/** Fly the floating mascot smoothly back to its home seat, then hide it upon landing. */
+export async function returnBotHome(
+  homeEl: HTMLElement | null | undefined,
+  signal?: AbortSignal,
+  durationMs = 560,
+): Promise<boolean> {
+  if (
+    !homeEl ||
+    !homeEl.isConnected ||
+    homeEl.getClientRects().length === 0 ||
+    signal?.aborted ||
+    prefersReducedMotion()
+  ) {
+    hideFloatingBot();
+    return false;
+  }
+
+  setBotSpawnFromElement(homeEl);
+  scheduleLingerHide();
+  emit({
+    target: homeEl,
+    label: null,
+    mode: 'return',
+    strokeProgress: 0,
+    spawnOrigin: snapshot.spawnOrigin,
+  });
+
+  const completed = await waitMs(durationMs, signal);
+  hideFloatingBot();
+  return completed;
+}
+
 /** Immediately hide the floating mascot. */
 export function hideFloatingBot(): void {
   clearTimeout(lingerTimer);
@@ -201,5 +239,18 @@ export function useAiCursor(): AiCursorSnapshot {
       };
     },
     () => snapshot,
+  );
+}
+
+/** True only while the mascot is airborne away from its header seat (re-renders only on depart/land). */
+export function useIsFloatingBotActive(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    () => snapshot.target !== null,
   );
 }
