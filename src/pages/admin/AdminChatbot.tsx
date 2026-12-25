@@ -70,6 +70,7 @@ import {
   AiGuideOverlay,
   BotMascot,
   useDraftChoreography,
+  useIsFloatingBotActive,
   type BotState,
 } from '../../components/admin/ai-assistant';
 import './AdminChatbot.css';
@@ -576,6 +577,8 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
   const [expandedDraftIndices, setExpandedDraftIndices] = useState<Record<number, boolean>>({});
   const [focusedDraftIndex, setFocusedDraftIndex] = useState<number | null>(null);
   const [showMetaDetails, setShowMetaDetails] = useState(false);
+  const isHeaderBotAway = useIsFloatingBotActive();
+
   const headerBotRef = useRef<HTMLDivElement>(null);
   const draftScrollRef = useRef<HTMLDivElement>(null);
   const draftMetaCardRef = useRef<HTMLDivElement>(null);
@@ -1742,8 +1745,15 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
 
           <div className="chat-header-custom">
             <div className="flex items-center gap-3.5">
-              <div ref={headerBotRef} className="shrink-0 -my-1.5">
-                <BotMascot state={headerBotState} size={68} withAura />
+              <div
+                ref={headerBotRef}
+                className="shrink-0 -my-1.5 qc-ai-home-slot"
+                data-away={isHeaderBotAway ? 'true' : undefined}
+              >
+                <span className="qc-ai-home-nest" aria-hidden="true" />
+                <div className="qc-ai-home-mascot">
+                  <BotMascot state={headerBotState} size={68} withAura paused={isHeaderBotAway} />
+                </div>
               </div>
               <div>
                 <h2>Trợ lý AI soạn đề</h2>
@@ -1902,6 +1912,14 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                                 <ImageIcon size={10} aria-hidden="true" />
                                 {cat.withImages} ảnh
                               </span>
+                              {(cat.duplicateCount ?? 0) > 0 && (
+                                <span
+                                  className="ai-pill text-slate-600 bg-slate-100 border-slate-200"
+                                  title="Số câu trùng nội dung trong Ngân hàng câu hỏi đã được tự động loại khỏi tồn kho chọn đề"
+                                >
+                                  Đã loại {cat.duplicateCount} trùng
+                                </span>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -2341,7 +2359,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
           {isChoreographing && stageMessage && (
             <div className="qc-ai-stage-banner" role="status" aria-live="polite">
               <div className="flex items-center gap-2 min-w-0">
-                <BotMascot state="working" size={28} />
+                <Sparkles size={15} className="text-primary shrink-0 animate-pulse" aria-hidden="true" />
                 <span className="font-semibold truncate">{stageMessage}</span>
               </div>
               <button
@@ -3488,6 +3506,14 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                             <ImageIcon size={11} aria-hidden="true" />
                             {cat.withImages} có ảnh
                           </span>
+                          {(cat.duplicateCount ?? 0) > 0 && (
+                            <span
+                              className="inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 tabular-nums"
+                              title="Số câu trùng nội dung trong Ngân hàng câu hỏi đã được tự động loại khỏi tồn kho chọn đề"
+                            >
+                              Đã loại {cat.duplicateCount} trùng
+                            </span>
+                          )}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="ai-pill text-emerald-700 bg-emerald-50 border-emerald-200">

@@ -1,7 +1,6 @@
 import React from 'react';
 import { AlertCircle, AlertTriangle, ArrowRight, Bot, User as UserIcon } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { BotMascot } from '../../admin/ai-assistant';
 import { getActiveExamResumePath } from '../../../api/services';
 import type { QuizOptionLetter } from '../../../utils/tutorQuizParser';
 import { TutorMessageBody } from './TutorMessageBody';
@@ -266,9 +265,12 @@ export const TutorMessageList: React.FC<TutorMessageListProps> = ({
 
       {/* Lượt hỏi mới đang chạy trên server */}
       {isRunning && !isContinuingActive && (
-        <div className="flex items-end gap-1.5 max-w-[88%] sm:max-w-[85%]">
-          <div className="shrink-0 -ml-1">
-            <BotMascot state="thinking" size={40} withAura />
+        <div className="flex items-start gap-2 max-w-[88%] sm:max-w-[85%]">
+          <div
+            aria-hidden="true"
+            className="w-7 h-7 rounded-full bg-primary-light text-primary flex items-center justify-center shrink-0 mt-0.5"
+          >
+            <Bot size={14} />
           </div>
           <div className="flex-1 min-w-0 space-y-2">
             {revealedStreamDelta ? (

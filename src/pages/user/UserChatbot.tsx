@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowRight,
+  Bot,
   Maximize2,
   MessageSquare,
   Minimize2,
@@ -20,6 +21,7 @@ import {
   type StudentAiAccessErrorInfo,
   type TutorConversationSummary,
   type TutorDailyQuotaSnapshot,
+  type TutorLiveRunTerminalEvent,
 } from '../../api/services';
 import { useAuth } from '../../context/auth-context';
 import { useChatEnterSubmit } from '../../utils/useChatEnterSubmit';
@@ -28,7 +30,6 @@ import { TutorBackToTop } from '../../components/user/tutor/TutorBackToTop';
 import { TutorConversationDrawer } from '../../components/user/tutor/TutorConversationDrawer';
 import { TutorDockHandle } from '../../components/user/tutor/TutorDockHandle';
 import { TutorMessageList, type TutorChatItem } from '../../components/user/tutor/TutorMessageList';
-import { BotMascot, type BotState } from '../../components/admin/ai-assistant';
 import { TutorWelcomeSuggestions } from '../../components/user/tutor/TutorWelcomeSuggestions';
 import {
   applyContinueTerminalToMessages,
@@ -55,6 +56,21 @@ export interface OpenTutorEventDetail {
 }
 
 const MAX_TUTOR_MESSAGE_CHARS = 2000;
+
+interface PendingTerminalReveal {
+  terminal: TutorLiveRunTerminalEvent;
+  mode: 'ask' | 'continue';
+  conversationId: number;
+  targetMessageId: number | null;
+  finalReply: string;
+  continueBase: string;
+  deltaToReveal: string;
+}
+
+const prefersReducedMotion = (): boolean =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const UserChatbot: React.FC = () => {
   const { user } = useAuth();
@@ -85,6 +101,7 @@ const UserChatbot: React.FC = () => {
   const [input, setInput] = useState('');
   const [composerShake, setComposerShake] = useState(false);
   const [continueBaseText, setContinueBaseText] = useState('');
+  const [pendingTerminal, setPendingTerminal] = useState<PendingTerminalReveal | null>(null);
   const [pendingTutorContext, setPendingTutorContext] = useState<{
     resultId?: number;
     questionOrder?: number;
@@ -99,6 +116,9 @@ const UserChatbot: React.FC = () => {
   const shakeRafRef = useRef<number | null>(null);
   const activeConvIdRef = useRef<number | null>(activeConversationId);
   const messagesRef = useRef<TutorChatItem[]>(messages);
+  const continueBaseTextRef = useRef(continueBaseText);
+  const pendingTerminalRef = useRef<PendingTerminalReveal | null>(pendingTerminal);
+  const isRevealingRef = useRef(false);
   const sendStartingRef = useRef(false);
   const isRunningRef = useRef(false);
   const inputId = useId();
@@ -112,6 +132,14 @@ const UserChatbot: React.FC = () => {
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
+
+  useEffect(() => {
+    continueBaseTextRef.current = continueBaseText;
+  }, [continueBaseText]);
+
+  useEffect(() => {
+    pendingTerminalRef.current = pendingTerminal;
+  }, [pendingTerminal]);
 
   const {
     flightPhase,
@@ -172,33 +200,89 @@ const UserChatbot: React.FC = () => {
     []
   );
 
-  const liveRun = useTutorLiveRun({
-    onQuotaUpdate: (nextQuota) => setQuota(nextQuota),
-    onTerminal: (terminal, ctx) => {
-      const finalReply = (terminal.fullMessage || terminal.message || ctx.accumulatedText || '').trim();
+  const commitPendingTerminal = useCallback(
+    (pending: PendingTerminalReveal) => {
       setContinueBaseText('');
-
-      if (ctx.mode === 'continue' && typeof ctx.targetMessageId === 'number') {
-        const targetId = ctx.targetMessageId;
+      if (pending.mode === 'continue' && typeof pending.targetMessageId === 'number') {
+        const targetId = pending.targetMessageId;
         setMessages((prev) =>
-          applyContinueTerminalToMessages(prev, targetId, terminal, finalReply)
+          applyContinueTerminalToMessages(prev, targetId, pending.terminal, pending.finalReply)
         );
         void refreshConversations();
         return;
       }
 
-      const lastItem = messagesRef.current[messagesRef.current.length - 1];
-      const wasReconnectedAfterReload = !lastItem || lastItem.role !== 'user';
-      if (wasReconnectedAfterReload && ctx.conversationId > 0 && terminal.outcome !== 'error') {
-        void loadConversationMessages(ctx.conversationId);
-        void refreshConversations();
+      setMessages((prev) => [...prev, buildAskTerminalChatItem(pending.terminal, pending.finalReply)]);
+      void refreshConversations();
+    },
+    [refreshConversations]
+  );
+
+  const flushPendingTerminalNow = useCallback(() => {
+    const pending = pendingTerminalRef.current;
+    if (!pending) return;
+    pendingTerminalRef.current = null;
+    setPendingTerminal(null);
+    commitPendingTerminal(pending);
+  }, [commitPendingTerminal]);
+
+  const liveRun = useTutorLiveRun({
+    onQuotaUpdate: (nextQuota) => setQuota(nextQuota),
+    onTerminal: (terminal, ctx) => {
+      const finalReply = (terminal.fullMessage || terminal.message || ctx.accumulatedText || '').trim();
+
+      if (ctx.mode === 'ask') {
+        const lastItem = messagesRef.current[messagesRef.current.length - 1];
+        const wasReconnectedAfterReload = !lastItem || lastItem.role !== 'user';
+        if (wasReconnectedAfterReload && ctx.conversationId > 0 && terminal.outcome !== 'error') {
+          setContinueBaseText('');
+          void loadConversationMessages(ctx.conversationId);
+          void refreshConversations();
+          return;
+        }
+      }
+
+      const continueBase = ctx.mode === 'continue' ? continueBaseTextRef.current : '';
+      const deltaToReveal =
+        ctx.mode === 'continue' && continueBase && finalReply.startsWith(continueBase)
+          ? finalReply.slice(continueBase.length)
+          : finalReply;
+
+      const shouldDrainSmoothly =
+        !prefersReducedMotion() &&
+        isRevealingRef.current &&
+        deltaToReveal.length > 0 &&
+        terminal.outcome !== 'error' &&
+        terminal.reason !== 'client_aborted';
+
+      if (shouldDrainSmoothly) {
+        const nextPending: PendingTerminalReveal = {
+          terminal,
+          mode: ctx.mode,
+          conversationId: ctx.conversationId,
+          targetMessageId: ctx.targetMessageId,
+          finalReply,
+          continueBase,
+          deltaToReveal,
+        };
+        pendingTerminalRef.current = nextPending;
+        setPendingTerminal(nextPending);
         return;
       }
 
-      setMessages((prev) => [...prev, buildAskTerminalChatItem(terminal, finalReply)]);
-      void refreshConversations();
+      commitPendingTerminal({
+        terminal,
+        mode: ctx.mode,
+        conversationId: ctx.conversationId,
+        targetMessageId: ctx.targetMessageId,
+        finalReply,
+        continueBase,
+        deltaToReveal,
+      });
     },
     onRunError: (errInfo, ctx) => {
+      pendingTerminalRef.current = null;
+      setPendingTerminal(null);
       setContinueBaseText('');
       if (
         ctx.mode === 'continue' &&
@@ -226,13 +310,31 @@ const UserChatbot: React.FC = () => {
     isRunningRef.current = liveRun.isRunning;
   }, [liveRun.isRunning]);
 
-  const isContinuingActive = liveRun.isRunning && liveRun.activeRun?.mode === 'continue';
-  const rawDeltaForReveal = isContinuingActive
-    ? continueBaseText && liveRun.streamingText.startsWith(continueBaseText)
-      ? liveRun.streamingText.slice(continueBaseText.length)
+  const isContinuingActive =
+    (liveRun.isRunning && liveRun.activeRun?.mode === 'continue') ||
+    pendingTerminal?.mode === 'continue';
+  const continuingTargetMessageId = liveRun.isRunning
+    ? (liveRun.activeRun?.targetMessageId ?? null)
+    : (pendingTerminal?.targetMessageId ?? null);
+  const effectiveContinueBase =
+    pendingTerminal?.mode === 'continue' ? pendingTerminal.continueBase : continueBaseText;
+  const rawDeltaForReveal = liveRun.isRunning
+    ? isContinuingActive
+      ? continueBaseText && liveRun.streamingText.startsWith(continueBaseText)
+        ? liveRun.streamingText.slice(continueBaseText.length)
+        : liveRun.streamingText
       : liveRun.streamingText
-    : liveRun.streamingText;
-  const { displayText: revealedStreamDelta } = useRevealStream(rawDeltaForReveal, liveRun.isRunning);
+    : (pendingTerminal?.deltaToReveal ?? '');
+  const { displayText: revealedStreamDelta, isRevealing } = useRevealStream(
+    rawDeltaForReveal,
+    liveRun.isRunning,
+    flushPendingTerminalNow
+  );
+  const isVisualStreaming = liveRun.isRunning || Boolean(pendingTerminal);
+
+  useEffect(() => {
+    isRevealingRef.current = isRevealing;
+  }, [isRevealing]);
 
   // Dọn khóa sessionStorage cũ từ trước Pha 3 và tải danh sách hội thoại bền vững theo UserId
   useEffect(() => {
@@ -303,12 +405,9 @@ const UserChatbot: React.FC = () => {
   useEffect(() => {
     if (isOpen) {
       wasOpenRef.current = true;
-      const prefersReducedMotion =
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const focusTimer = window.setTimeout(
         () => inputRef.current?.focus({ preventScroll: true }),
-        prefersReducedMotion ? 0 : 280
+        prefersReducedMotion() ? 0 : 320
       );
       const onKeyDown = (e: KeyboardEvent) => {
         if (e.key === 'Escape') {
@@ -341,6 +440,8 @@ const UserChatbot: React.FC = () => {
     ) => {
       const userMsg = rawText.trim();
       if (!userMsg || sendStartingRef.current || isRunningRef.current) return;
+
+      flushPendingTerminalNow();
 
       if (userMsg.length > MAX_TUTOR_MESSAGE_CHARS) {
         setMessages((prev) => [
@@ -394,7 +495,7 @@ const UserChatbot: React.FC = () => {
         sendStartingRef.current = false;
       }
     },
-    [activeResultId, launchPaperPlane, pendingTutorContext, refreshConversations, resetFlightState, scrollToBottom, startAskRun, userKey]
+    [activeResultId, flushPendingTerminalNow, launchPaperPlane, pendingTutorContext, refreshConversations, resetFlightState, scrollToBottom, startAskRun, userKey]
   );
 
   const handleContinueMessage = useCallback(
@@ -408,6 +509,7 @@ const UserChatbot: React.FC = () => {
         return;
       }
 
+      flushPendingTerminalNow();
       const baseText = item.text || '';
       setContinueBaseText(baseText);
       setMessages((prev) =>
@@ -426,7 +528,7 @@ const UserChatbot: React.FC = () => {
       );
       if (!ok) setContinueBaseText('');
     },
-    [startContinueRun]
+    [flushPendingTerminalNow, startContinueRun]
   );
 
   useEffect(() => {
@@ -477,6 +579,8 @@ const UserChatbot: React.FC = () => {
       detachReader();
       clearSteps();
       resetFlightState();
+      pendingTerminalRef.current = null;
+      setPendingTerminal(null);
       setContinueBaseText('');
       activeConvIdRef.current = convId;
       setActiveConversationId(convId);
@@ -494,6 +598,8 @@ const UserChatbot: React.FC = () => {
     detachReader();
     clearSteps();
     resetFlightState();
+    pendingTerminalRef.current = null;
+    setPendingTerminal(null);
     setContinueBaseText('');
     setHistoryAccessError(null);
     activeConvIdRef.current = null;
@@ -522,6 +628,8 @@ const UserChatbot: React.FC = () => {
       if (activeConvIdRef.current === convId) {
         detachReader();
         clearSteps();
+        pendingTerminalRef.current = null;
+        setPendingTerminal(null);
         setContinueBaseText('');
         const nextId = remaining[0]?.conversationId ?? null;
         activeConvIdRef.current = nextId;
@@ -574,12 +682,6 @@ const UserChatbot: React.FC = () => {
     [userKey, conversations]
   );
   const visibleMessages = userKey ? messages : [];
-  const lastVisibleMessage = visibleMessages[visibleMessages.length - 1];
-  const tutorBotState: BotState = liveRun.isRunning
-    ? 'thinking'
-    : lastVisibleMessage?.role === 'ai' && lastVisibleMessage.errorBanner
-      ? 'error'
-      : 'idle';
   const visibleQuota = userKey ? quota : null;
   const visibleActiveConvId = userKey ? activeConversationId : null;
 
@@ -619,12 +721,7 @@ const UserChatbot: React.FC = () => {
           aria-controls={panelId}
           className="qc-u450-open focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
         >
-          <BotMascot
-            state={tutorBotState}
-            size={60}
-            withAura
-            paused={isOpen}
-          />
+          <Bot size={26} strokeWidth={2} aria-hidden="true" />
         </button>
 
         <div
@@ -672,15 +769,10 @@ const UserChatbot: React.FC = () => {
             style={{ '--i': 0 } as React.CSSProperties}
             className="px-3.5 py-2.5 bg-surface-card border-b border-surface-border flex items-center justify-between gap-2 shrink-0"
           >
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="shrink-0 -my-2 -ml-1">
-                <BotMascot
-                  state={tutorBotState}
-                  size={52}
-                  withAura
-                  paused={!isOpen}
-                />
-              </div>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="qc-u450-av" aria-hidden="true">
+                <Bot size={19} strokeWidth={2} />
+              </span>
               <div className="min-w-0">
                 <h3 className="font-bold text-[13.5px] text-slate-900 truncate">
                   {activeConversation?.title || 'Gia sư AI'}
@@ -698,7 +790,7 @@ const UserChatbot: React.FC = () => {
                   </span>
                 ) : (
                   <p className="text-[11px] text-slate-500 font-medium truncate">
-                    Hỗ trợ học tập theo tài khoản
+                    Hỗ trợ học tập 
                   </p>
                 )}
               </div>
@@ -798,7 +890,7 @@ const UserChatbot: React.FC = () => {
                   <p className="text-center text-[12px] text-slate-400 py-8">
                     Đang tải lịch sử hội thoại...
                   </p>
-                ) : visibleMessages.length === 0 && !liveRun.isRunning ? (
+                ) : visibleMessages.length === 0 && !isVisualStreaming ? (
                   <TutorWelcomeSuggestions
                     fullName={user?.fullName || user?.username}
                     pathname={location.pathname}
@@ -808,10 +900,10 @@ const UserChatbot: React.FC = () => {
 
                 <TutorMessageList
                   messages={visibleMessages}
-                  isRunning={liveRun.isRunning}
+                  isRunning={isVisualStreaming}
                   isContinuingActive={isContinuingActive}
-                  continuingTargetMessageId={liveRun.activeRun?.targetMessageId ?? null}
-                  continueBaseText={continueBaseText}
+                  continuingTargetMessageId={continuingTargetMessageId}
+                  continueBaseText={effectiveContinueBase}
                   revealedStreamDelta={revealedStreamDelta}
                   sendStatus={sendStatus}
                   onContinueMessage={(item) => void handleContinueMessage(item)}
@@ -850,7 +942,7 @@ const UserChatbot: React.FC = () => {
             style={{ '--i': 2 } as React.CSSProperties}
             className="bg-surface-card border-t border-surface-border/70 shrink-0"
           >
-            {!liveRun.isRunning && visibleMessages.length > 0 && (
+            {!isVisualStreaming && visibleMessages.length > 0 && (
               <div
                 aria-label="Gợi ý câu hỏi nhanh"
                 className="qc-u450-prompts px-3 pt-2.5 pb-1.5 flex items-center gap-1.5 overflow-x-auto"

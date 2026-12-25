@@ -61,7 +61,7 @@
   transition: transform 0.52s ease-out, opacity 0.52s ease-out;
 }
 
-/* Floating AI mascot cursor (position driven continuously via rAF physics — no CSS transform jump) */
+/* Floating AI mascot cursor (position driven continuously via rAF physics — crisp handoff, no double-image ghosting) */
 .qc-ai-cursor {
   position: fixed;
   top: 0;
@@ -71,13 +71,56 @@
   align-items: center;
   gap: 8px;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  will-change: transform, opacity;
-  transition: opacity 0.26s ease-out;
+  will-change: transform;
 }
 
 .qc-ai-cursor[data-visible='true'] {
   opacity: 1;
+  visibility: visible;
+}
+
+/* Header home seat for the real mascot (hides immediately when it flies out, shows a subtle dashed nest) */
+.qc-ai-home-slot {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.qc-ai-home-nest {
+  position: absolute;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 1.5px dashed rgba(27, 143, 61, 0.35);
+  background: rgba(232, 245, 238, 0.45);
+  opacity: 0;
+  transform: scale(0.8);
+  pointer-events: none;
+  transition: opacity 0.22s ease, transform 0.28s ease;
+}
+
+.qc-ai-home-slot[data-away='true'] .qc-ai-home-nest {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.qc-ai-home-mascot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+  visibility: visible;
+}
+
+.qc-ai-home-slot[data-away='true'] .qc-ai-home-mascot {
+  opacity: 0;
+  visibility: hidden;
 }
 
 .qc-ai-cursor-bot {

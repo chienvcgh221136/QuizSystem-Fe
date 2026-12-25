@@ -3,6 +3,8 @@
   --qc-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
   --qc-shadow: rgba(12, 69, 30, 0.16);
   --qc-shadow-strong: rgba(12, 69, 30, 0.28);
+  --qc-panel-w: calc(100vw - 1.5rem);
+  --qc-panel-h: calc(100dvh - 1.5rem);
 }
 
 /* Back-to-top button with circular scroll progress ring */
@@ -61,7 +63,7 @@
   stroke-linecap: round;
   stroke-dasharray: 122.5;
   stroke-dashoffset: calc(122.5 * (1 - var(--p, 0)));
-  transition: stroke-dashoffset var(--pd, 0.35s) cubic-bezier(0.4, 0, 0.2, 1);
+  transition: stroke-dashoffset var(--pd, 0.8s) cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .qc-u450-top svg.qc-ar {
@@ -98,45 +100,49 @@
   transition: transform 0.35s var(--qc-ease), opacity 0.25s, visibility 0s 0.35s;
 }
 
-/* Morphing FAB -> Chat Panel */
+/* Morphing FAB -> Chat Panel (100% #450 motion curves & timing) */
 .qc-u450-fab {
   position: fixed;
-  right: 16px;
-  bottom: 80px;
+  right: 12px;
+  bottom: 12px;
   z-index: 45;
-  width: 64px;
-  height: 64px;
-  border-radius: 32px;
-  background: var(--color-surface-card);
-  box-shadow: 0 14px 30px -10px rgba(12, 69, 30, 0.3), 0 0 0 1.5px rgba(27, 143, 61, 0.18);
+  width: 56px;
+  height: 56px;
+  border-radius: 28px;
+  background: var(--color-primary);
+  box-shadow: 0 14px 28px -10px rgba(27, 143, 61, 0.52), 0 0 0 0 var(--color-surface-border);
   overflow: hidden;
+  transform: translate3d(-4px, -68px, 0);
   transition:
-    width 0.58s var(--qc-spring),
-    height 0.58s var(--qc-spring),
-    right 0.45s var(--qc-ease),
-    bottom 0.45s var(--qc-ease),
+    width 0.6s var(--qc-spring),
+    height 0.6s var(--qc-spring),
+    transform 0.45s var(--qc-ease),
     border-radius 0.45s var(--qc-ease),
-    background 0.2s,
+    background 0.18s,
     box-shadow 0.35s;
 }
 
 .qc-u450:not(.is-open) .qc-u450-fab:hover {
-  background: var(--color-surface-card);
-  box-shadow: 0 18px 36px -10px rgba(20, 108, 46, 0.38), 0 0 0 2px rgba(27, 143, 61, 0.32);
+  background: var(--color-primary-dark);
+  box-shadow: 0 16px 32px -10px rgba(20, 108, 46, 0.6);
 }
 
 .qc-u450.is-open .qc-u450-fab {
-  right: 12px;
-  bottom: 12px;
   z-index: 50;
-  width: calc(100vw - 1.5rem);
-  height: calc(100dvh - 1.5rem);
+  width: var(--qc-panel-w);
+  height: var(--qc-panel-h);
   border-radius: 20px;
   background: var(--color-surface-card);
   box-shadow: 0 26px 56px -18px var(--qc-shadow-strong), 0 0 0 1px var(--color-surface-border);
+  transform: translate3d(0, 0, 0);
 }
 
 @media (min-width: 768px) {
+  .qc-u450 {
+    --qc-panel-w: var(--tutor-panel-width, 420px);
+    --qc-panel-h: min(600px, 82vh);
+  }
+
   .qc-u450-top {
     right: 26px;
     bottom: 86px;
@@ -145,24 +151,18 @@
   .qc-u450-fab {
     right: 20px;
     bottom: 20px;
-  }
-
-  .qc-u450.is-open .qc-u450-fab {
-    right: 20px;
-    bottom: 20px;
-    width: var(--tutor-panel-width, 420px);
-    height: min(600px, 82vh);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @media (min-width: 1024px) {
-  .qc-u450.is-open .qc-u450-fab {
-    width: var(--tutor-panel-width, 460px);
+  .qc-u450 {
+    --qc-panel-w: var(--tutor-panel-width, 460px);
   }
 
-  .qc-u450.is-open.is-expanded .qc-u450-fab {
-    width: var(--tutor-panel-width, min(720px, calc(100vw - 48px)));
-    height: min(760px, 88vh);
+  .qc-u450.is-expanded {
+    --qc-panel-w: var(--tutor-panel-width, min(720px, calc(100vw - 48px)));
+    --qc-panel-h: min(760px, 88vh);
   }
 }
 
@@ -207,7 +207,8 @@ html.qc-tutor-resizing {
   user-select: none;
 }
 
-html.qc-tutor-resizing .qc-u450-fab {
+html.qc-tutor-resizing .qc-u450-fab,
+html.qc-tutor-resizing .qc-u450-p {
   transition: none !important;
 }
 
@@ -216,19 +217,23 @@ html.qc-tutor-resizing .qc-u450-fab {
   position: absolute;
   right: 0;
   bottom: 0;
-  width: 64px;
-  height: 64px;
+  width: 56px;
+  height: 56px;
   display: grid;
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: 32px;
+  border-radius: 28px;
   overflow: hidden;
   background: transparent;
-  color: var(--color-primary);
+  color: #ffffff;
   cursor: pointer;
   touch-action: manipulation;
   transition: opacity 0.2s, transform 0.45s var(--qc-spring), visibility 0s;
+}
+
+.qc-u450-open > * {
+  transition: transform 0.4s var(--qc-spring);
 }
 
 .qc-u450-open .qc-u450-logo {
@@ -238,11 +243,10 @@ html.qc-tutor-resizing .qc-u450-fab {
   border-radius: 50%;
   display: block;
   filter: hue-rotate(-82deg) saturate(1.05);
-  transition: transform 0.4s var(--qc-spring);
 }
 
-.qc-u450-open:hover .qc-u450-logo {
-  transform: rotate(-6deg) scale(1.08);
+.qc-u450-open:hover > * {
+  transform: rotate(-8deg) scale(1.08);
 }
 
 .qc-u450-open:active {
@@ -285,21 +289,33 @@ html.qc-tutor-resizing .qc-u450-fab {
   }
 }
 
-/* Expanded Chat Panel */
+/* Expanded Chat Panel — fixed to target dimensions at right/bottom like #450 */
 .qc-u450-p {
   position: absolute;
-  inset: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--qc-panel-w);
+  height: var(--qc-panel-h);
   display: flex;
   flex-direction: column;
+  contain: layout style;
   opacity: 0;
   visibility: hidden;
-  transition: opacity 0.15s, visibility 0s 0.15s;
+  transition:
+    opacity 0.15s,
+    visibility 0s 0.15s,
+    width 0.6s var(--qc-spring),
+    height 0.6s var(--qc-spring);
 }
 
 .qc-u450.is-open .qc-u450-p {
   opacity: 1;
   visibility: visible;
-  transition: opacity 0.25s 0.12s, visibility 0s;
+  transition:
+    opacity 0.25s 0.12s,
+    visibility 0s,
+    width 0.6s var(--qc-spring),
+    height 0.6s var(--qc-spring);
 }
 
 .qc-u450-p > :not(.qc-u005-sky):not(.qc-u005-fp):not(.qc-u450-drawer) {
@@ -311,7 +327,7 @@ html.qc-tutor-resizing .qc-u450-fab {
 .qc-u450.is-open .qc-u450-p > :not(.qc-u005-sky):not(.qc-u005-fp):not(.qc-u450-drawer) {
   opacity: 1;
   transform: none;
-  transition-delay: calc(0.14s + var(--i, 0) * 50ms);
+  transition-delay: calc(0.16s + var(--i, 0) * 50ms);
 }
 
 /* Conversation Drawer slide transition matching Admin sidebar (.qc-a417-sb) */
@@ -375,16 +391,16 @@ html.qc-tutor-resizing .qc-u450-fab {
   box-shadow: 0 0 0 2px var(--color-surface-card);
 }
 
-/* Bubble entrance animation (#005 origin pop) */
+/* Bubble entrance animation (#450 spring pop) */
 .qc-u450-bb-me {
   transform-origin: 100% 100%;
-  animation: qc-u450-pop 0.48s cubic-bezier(0.3, 1.5, 0.5, 1) both;
+  animation: qc-u450-pop 0.4s var(--qc-spring) both;
 }
 
 @keyframes qc-u450-pop {
   from {
     opacity: 0;
-    transform: translate(10px, 18px) scale(0.6);
+    transform: translateY(8px) scale(0.9);
   }
 }
 
@@ -746,13 +762,34 @@ html.qc-tutor-resizing .qc-u450-fab {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .qc-u450,
-  .qc-u450 *,
-  .qc-u450 *::before,
-  .qc-u450 *::after {
-    animation-duration: 0.001ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
-    scroll-behavior: auto !important;
+  .qc-u450-top,
+  .qc-u450-top.is-hide,
+  .qc-u450.is-open .qc-u450-top,
+  .qc-u450-fab,
+  .qc-u450.is-open .qc-u450-fab,
+  .qc-u450-open,
+  .qc-u450-open > *,
+  .qc-u450.is-open .qc-u450-open,
+  .qc-u450-tip,
+  .qc-u450-p,
+  .qc-u450.is-open .qc-u450-p,
+  .qc-u450-p > :not(.qc-u005-sky):not(.qc-u005-fp):not(.qc-u450-drawer),
+  .qc-u450.is-open .qc-u450-p > :not(.qc-u005-sky):not(.qc-u005-fp):not(.qc-u450-drawer),
+  .qc-u450-drawer,
+  .qc-u450-drawer-panel,
+  .qc-u450-sparkle,
+  .qc-u450-chip,
+  .qc-u450-chip::after,
+  .qc-u005-btn,
+  .qc-u005-pl {
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+  }
+
+  .qc-u450-top.is-fly svg.qc-ar,
+  .qc-u450-bb-me,
+  .qc-u005-cp.is-shake,
+  .qc-u005-btn.is-back .qc-u005-pl {
+    animation: none !important;
   }
 }

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { patchStreamingMarkdown } from '../../../utils/tutorMarkdown';
 
-const MIN_CHARS_PER_SEC = 60;
-const CATCH_UP_WINDOW_SEC = { streaming: 0.8, finished: 0.3 };
-const FRAME_INTERVAL_MS = 32;
+const MIN_CHARS_PER_SEC = 32;
+const MAX_CHARS_PER_SEC = { streaming: 95, finished: 140 };
+const CATCH_UP_WINDOW_SEC = { streaming: 2.2, finished: 1.2 };
+const FRAME_INTERVAL_MS = 40;
 
 const prefersReducedMotion = (): boolean =>
   typeof window !== 'undefined' &&
@@ -17,10 +18,9 @@ export function nextRevealCursor(
 ): number {
   const remaining = totalLen - cursor;
   if (remaining <= 0) return totalLen;
-  const speed = Math.max(
-    MIN_CHARS_PER_SEC,
-    remaining / (isFinished ? CATCH_UP_WINDOW_SEC.finished : CATCH_UP_WINDOW_SEC.streaming)
-  );
+  const windowSec = isFinished ? CATCH_UP_WINDOW_SEC.finished : CATCH_UP_WINDOW_SEC.streaming;
+  const maxSpeed = isFinished ? MAX_CHARS_PER_SEC.finished : MAX_CHARS_PER_SEC.streaming;
+  const speed = Math.min(maxSpeed, Math.max(MIN_CHARS_PER_SEC, remaining / windowSec));
   return Math.min(totalLen, cursor + speed * deltaSec);
 }
 
@@ -38,15 +38,20 @@ export function sliceAtWordBoundary(text: string, cursor: number, isFinished: bo
  */
 export function useRevealStream(
   text: string,
-  isStreaming: boolean
+  isStreaming: boolean,
+  onRevealComplete?: () => void
 ): { displayText: string; isRevealing: boolean } {
   const [revealed, setRevealed] = useState<string | null>(() =>
     isStreaming && !prefersReducedMotion() ? '' : null
   );
   const latestRef = useRef({ text, isStreaming });
+  const onRevealCompleteRef = useRef(onRevealComplete);
   useEffect(() => {
     latestRef.current = { text, isStreaming };
   }, [text, isStreaming]);
+  useEffect(() => {
+    onRevealCompleteRef.current = onRevealComplete;
+  }, [onRevealComplete]);
 
   const cursorRef = useRef(0);
   const prevTextLenRef = useRef(text.length);
@@ -79,6 +84,7 @@ export function useRevealStream(
       if (!stillStreaming && cursorRef.current >= fullText.length) {
         cancelAnimationFrame(rafId);
         setRevealed(null);
+        onRevealCompleteRef.current?.();
         return;
       }
 
