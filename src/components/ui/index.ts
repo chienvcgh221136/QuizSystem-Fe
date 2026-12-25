@@ -37,6 +37,9 @@ export type { SearchMagnifierIconProps } from './SearchMagnifierIcon';
 export { UserChatAvatarIcon } from './UserChatAvatarIcon';
 export type { UserChatAvatarIconProps } from './UserChatAvatarIcon';
 
+export { NotificationBellIcon } from './NotificationBellIcon';
+export type { NotificationBellIconProps } from './NotificationBellIcon';
+
 export {
   CalendarClockFlatIcon,
   ExamPaperIcon,

@@ -16,16 +16,31 @@ import {
 import { Link } from 'react-router-dom';
 import { normalizeMathMarkdown } from '../../utils/mathMarkdown';
 import { remarkRichMarkdown } from '../../utils/remarkRichMarkdown';
+import { remarkHighlightMark } from '../../utils/tutorMarkdown';
+import { ComparisonCardBlock, TutorChartBlock } from './RichVisualBlocks';
+import { parseChartBlock, parseComparisonBlock } from '../../utils/richVisualParsers';
 import './MarkdownRenderer.css';
 
 export interface MarkdownRendererProps {
   content: string;
   isStreaming?: boolean;
+  inline?: boolean;
   onInternalLinkClick?: () => void;
   className?: string;
 }
 
-const REMARK_PLUGINS = [remarkGfm, remarkMath, remarkRichMarkdown];
+const REMARK_PLUGINS_DONE: React.ComponentProps<typeof Markdown>['remarkPlugins'] = [
+  remarkGfm,
+  remarkMath,
+  remarkRichMarkdown,
+  [remarkHighlightMark, { isStreaming: false }],
+];
+const REMARK_PLUGINS_STREAMING: React.ComponentProps<typeof Markdown>['remarkPlugins'] = [
+  remarkGfm,
+  remarkMath,
+  remarkRichMarkdown,
+  [remarkHighlightMark, { isStreaming: true }],
+];
 const REHYPE_PLUGINS: React.ComponentProps<typeof Markdown>['rehypePlugins'] = [
   [rehypeKatex, { throwOnError: false, strict: 'ignore', errorColor: '#64748b' }],
   [rehypeHighlight, { detect: false, ignoreMissing: true }],
@@ -40,7 +55,10 @@ const extractPlainText = (node: React.ReactNode): string => {
   return '';
 };
 
-const MarkdownCodeBlock: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+const MarkdownCodeBlock: React.FC<{ children: React.ReactNode; isStreaming?: boolean }> = ({
+  children,
+  isStreaming = false,
+}) => {
   const [copied, setCopied] = useState(false);
 
   let language = '';
@@ -53,6 +71,35 @@ const MarkdownCodeBlock: React.FC<{ children: React.ReactNode }> = ({ children }
   }
 
   const rawCode = extractPlainText(children).replace(/\n$/, '');
+  const normalizedLang = language.toLowerCase();
+
+  if (normalizedLang === 'so-sanh' || normalizedLang === 'sosanh') {
+    const parsedComparison = parseComparisonBlock(rawCode);
+    if (parsedComparison) {
+      return <ComparisonCardBlock data={parsedComparison} />;
+    }
+    if (isStreaming) {
+      return (
+        <div className="my-2 rounded-xl border border-surface-border bg-slate-50 px-3 py-2.5 text-[12px] text-slate-500 animate-pulse">
+          Đang dựng bảng so sánh...
+        </div>
+      );
+    }
+  }
+
+  if (normalizedLang === 'bieu-do' || normalizedLang === 'bieudo') {
+    const parsedChart = parseChartBlock(rawCode);
+    if (parsedChart) {
+      return <TutorChartBlock data={parsedChart} />;
+    }
+    if (isStreaming) {
+      return (
+        <div className="my-2 rounded-xl border border-surface-border bg-slate-50 px-3 py-2.5 text-[12px] text-slate-500 animate-pulse">
+          Đang vẽ biểu đồ thống kê...
+        </div>
+      );
+    }
+  }
 
   const handleCopyCode = async () => {
     if (!rawCode) return;
@@ -100,6 +147,7 @@ const MarkdownCodeBlock: React.FC<{ children: React.ReactNode }> = ({ children }
 export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
   content,
   isStreaming = false,
+  inline = false,
   onInternalLinkClick,
   className = '',
 }) => {
@@ -107,9 +155,12 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
 
   const components = useMemo<React.ComponentProps<typeof Markdown>['components']>(
     () => ({
-      p: ({ children }) => (
-        <p className="mb-1.5 last:mb-0 whitespace-pre-wrap break-words">{children}</p>
-      ),
+      p: ({ children }) =>
+        inline ? (
+          <span className="whitespace-pre-wrap break-words">{children}</span>
+        ) : (
+          <p className="mb-1.5 last:mb-0 whitespace-pre-wrap break-words">{children}</p>
+        ),
       ul: ({ children, className: ulClass }) => {
         const isTaskList = ulClass?.includes('contains-task-list');
         return (
@@ -154,6 +205,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
       del: ({ children }) => <del className="line-through text-slate-500">{children}</del>,
       strong: ({ children }) => <strong className="font-bold">{children}</strong>,
       em: ({ children }) => <em className="italic">{children}</em>,
+      mark: ({ children }) => <mark className="qc-md-highlight">{children}</mark>,
       sub: ({ children }) => (
         <sub className="text-[0.75em] leading-none align-baseline relative -bottom-[0.2em]">
           {children}
@@ -219,6 +271,14 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         );
       },
       hr: () => <hr className="my-2.5 border-surface-border" />,
+      img: ({ alt }) => {
+        const label = typeof alt === 'string' ? alt.trim() : '';
+        return (
+          <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[12px] border border-slate-200">
+            {label ? `[Ảnh: ${label}]` : '[Ảnh đã bị ẩn vì bảo mật]'}
+          </span>
+        );
+      },
       table: ({ children }) => (
         <div className="qc-md-table-wrap my-2 first:mt-0 last:mb-0 w-full max-w-full overflow-x-auto rounded-lg border border-surface-border bg-surface-card">
           <table className="w-full border-collapse text-left text-[12px] leading-relaxed">
@@ -271,7 +331,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
           {children}
         </h4>
       ),
-      pre: ({ children }) => <MarkdownCodeBlock>{children}</MarkdownCodeBlock>,
+      pre: ({ children }) => <MarkdownCodeBlock isStreaming={isStreaming}>{children}</MarkdownCodeBlock>,
       code: ({ children, className: codeClass }) => {
         const isBlockCode = Boolean(
           codeClass && (codeClass.includes('language-') || codeClass.includes('hljs'))
@@ -324,13 +384,27 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({
         return <span>{children}</span>;
       },
     }),
-    [onInternalLinkClick]
+    [inline, isStreaming, onInternalLinkClick]
   );
+
+  if (inline) {
+    return (
+      <span className={`qc-md min-w-0 break-words ${className}`.trim()}>
+        <Markdown
+          remarkPlugins={isStreaming ? REMARK_PLUGINS_STREAMING : REMARK_PLUGINS_DONE}
+          rehypePlugins={REHYPE_PLUGINS}
+          components={components}
+        >
+          {preparedText}
+        </Markdown>
+      </span>
+    );
+  }
 
   return (
     <div className={`qc-md min-w-0 max-w-full break-words ${className}`.trim()}>
       <Markdown
-        remarkPlugins={REMARK_PLUGINS}
+        remarkPlugins={isStreaming ? REMARK_PLUGINS_STREAMING : REMARK_PLUGINS_DONE}
         rehypePlugins={REHYPE_PLUGINS}
         components={components}
       >

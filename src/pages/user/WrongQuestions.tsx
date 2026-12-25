@@ -2,7 +2,11 @@ import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   examResultsApi,
+  getActiveExamResumePath,
+  isClientCancelError,
+  parseStudentAiAccessError,
   type AvailableExamFilter,
+  type StudentAiAccessErrorInfo,
   type WrongQuestionItem,
 } from '../../api/services';
 import UserLayout from '../../layouts/UserLayout';
@@ -19,6 +23,7 @@ import { getImageUrl } from '../../utils/imageUrl';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowRight,
   BookOpen,
   Bot,
   CheckCircle2,
@@ -29,6 +34,7 @@ import {
   HelpCircle,
   Layers,
   Maximize2,
+  MessageSquarePlus,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -115,7 +121,7 @@ const WrongQuestions: React.FC = () => {
       { mode: string; answer: string; isTruncated?: boolean; finishReason?: string | null }
     >
   >({});
-  const [aiErrors, setAiErrors] = useState<Record<number, string>>({});
+  const [aiErrors, setAiErrors] = useState<Record<number, StudentAiAccessErrorInfo>>({});
   const [sessionDismissedCount, setSessionDismissedCount] = useState(0);
   const [viewMode, setViewMode] = useState<'list' | 'focus'>('list');
   const [focusIndex, setFocusIndex] = useState(0);
@@ -451,7 +457,9 @@ const WrongQuestions: React.FC = () => {
       if (!data?.answer || !data.answer.trim()) {
         setAiErrors((prev) => ({
           ...prev,
-          [targetQuestionId]: 'Gia sư AI chưa trả về nội dung hợp lệ. Vui lòng thử lại.',
+          [targetQuestionId]: {
+            message: 'Gia sư AI chưa trả về nội dung hợp lệ. Vui lòng thử lại.',
+          },
         }));
         return;
       }
@@ -466,17 +474,13 @@ const WrongQuestions: React.FC = () => {
         },
       }));
     } catch (e: unknown) {
-      const err = e as ApiErrorShape;
-      const status = err.response?.status;
-      const code = err.response?.data?.code;
-      const serverMsg = err.response?.data?.message;
-      const retryAfterHeader = err.response?.headers?.['retry-after'];
-      const retryAfterSeconds =
-        typeof err.response?.data?.retryAfterSeconds === 'number'
-          ? err.response.data.retryAfterSeconds
-          : retryAfterHeader
-            ? Number.parseInt(retryAfterHeader, 10)
-            : undefined;
+      if (isClientCancelError(e)) {
+        return;
+      }
+
+      const parsed = parseStudentAiAccessError(e);
+      const status = parsed.status;
+      const code = parsed.code;
 
       if (
         status === 404 ||
@@ -485,32 +489,14 @@ const WrongQuestions: React.FC = () => {
       ) {
         setToast({
           variant: status === 404 ? 'info' : 'warning',
-          message: serverMsg || 'Dữ liệu câu hỏi đã thay đổi. Đang đồng bộ lại danh sách...',
+          message: parsed.message || 'Dữ liệu câu hỏi đã thay đổi. Đang đồng bộ lại danh sách...',
           duration: 4500,
         });
         await reloadCurrentPage(page);
       } else {
-        const retrySuffix =
-          typeof retryAfterSeconds === 'number' &&
-          Number.isFinite(retryAfterSeconds) &&
-          retryAfterSeconds > 0 &&
-          (!serverMsg || !serverMsg.includes(String(retryAfterSeconds)))
-            ? ` (Vui lòng thử lại sau khoảng ${retryAfterSeconds} giây).`
-            : '';
-
-        const fallbackMsg =
-          status === 429
-            ? 'Bạn đã yêu cầu gia sư AI quá nhiều lần hoặc chạm giới hạn tần suất.'
-            : status === 400 || status === 413
-              ? 'Nội dung câu hỏi vượt quá giới hạn xử lý của gia sư AI.'
-              : status === 504
-                ? 'Gia sư AI phản hồi quá thời gian cho phép. Vui lòng thử lại sau.'
-                : status === 503
-                  ? 'Dịch vụ gia sư AI hiện tạm thời gián đoạn. Vui lòng thử lại sau.'
-                  : 'Không thể kết nối gia sư AI lúc này. Vui lòng thử lại.';
         setAiErrors((prev) => ({
           ...prev,
-          [targetQuestionId]: `${serverMsg || fallbackMsg}${retrySuffix}`,
+          [targetQuestionId]: parsed,
         }));
       }
     } finally {
@@ -526,6 +512,24 @@ const WrongQuestions: React.FC = () => {
 
   const handleCloseAiPanel = (targetQuestionId: number) => {
     setAiPanelOpen((prev) => ({ ...prev, [targetQuestionId]: false }));
+  };
+
+  const handleContinueInTutor = (item: WrongQuestionItem, presetPrompt?: string) => {
+    const latestResultId = item.sourceExams[0]?.resultId;
+    const defaultPrompt = item.mastered
+      ? `Mình muốn hỏi thêm về câu hỏi này (môn ${item.category}): cho mình thêm 1 ví dụ tương tự để nhớ sâu hơn.`
+      : `Mình đang làm câu hỏi này (môn ${item.category}) nhưng vẫn chưa chắc hướng làm. Gợi ý thêm giúp mình bước tư duy tiếp theo (đừng lộ đáp án nhé).`;
+
+    window.dispatchEvent(
+      new CustomEvent('quizchat:open-tutor', {
+        detail: {
+          prompt: presetPrompt ?? defaultPrompt,
+          resultId: latestResultId,
+          questionId: item.questionId,
+          autoSend: false,
+        },
+      })
+    );
   };
 
   const masteredOnPage = items.filter((q) => q.mastered);
@@ -875,6 +879,13 @@ const WrongQuestions: React.FC = () => {
               const isAiPanelOpen = Boolean(aiPanelOpen[item.questionId]);
               const aiResponse = aiResponses[item.questionId];
               const aiError = aiErrors[item.questionId];
+              const aiErrorResumePath =
+                aiError?.code === 'EXAM_IN_PROGRESS'
+                  ? getActiveExamResumePath(aiError.resultId, aiError.examId)
+                  : null;
+              const hideAiRetry =
+                aiError?.code === 'EXAM_IN_PROGRESS' ||
+                aiError?.code === 'ACCOUNT_INACTIVE';
               const chosenOption = isMastered
                 ? ((item.masteredOption?.trim().toUpperCase() as OptionKey | undefined) ?? undefined)
                 : selectedOptions[item.questionId];
@@ -1180,16 +1191,30 @@ const WrongQuestions: React.FC = () => {
                           >
                             <div className="flex items-start gap-2">
                               <AlertCircle size={16} className="mt-0.5 shrink-0 text-red-600" aria-hidden="true" />
-                              <span>{aiError}</span>
+                              <span>{aiError.message}</span>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => void handleAskAi(item, true)}
-                              className="inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0 rounded-lg bg-red-600 hover:bg-red-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
-                            >
-                              <RefreshCw size={12} aria-hidden="true" />
-                              Thử lại
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+                              {aiErrorResumePath && (
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(aiErrorResumePath)}
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary hover:bg-primary-dark px-3 py-1.5 text-xs font-semibold text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                                >
+                                  <span>Quay lại bài thi</span>
+                                  <ArrowRight size={12} aria-hidden="true" />
+                                </button>
+                              )}
+                              {!hideAiRetry && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleAskAi(item, true)}
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 hover:bg-red-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                                >
+                                  <RefreshCw size={12} aria-hidden="true" />
+                                  Thử lại
+                                </button>
+                              )}
+                            </div>
                           </div>
                         ) : aiResponse ? (
                           <div className="mt-2.5 space-y-2.5 min-w-0">
@@ -1217,6 +1242,37 @@ const WrongQuestions: React.FC = () => {
                                 </button>
                               </div>
                             )}
+
+                            {/* Hỏi tiếp đa lượt với Gia sư AI (không dùng xếp hàng) */}
+                            <div className="pt-2.5 border-t border-indigo-200/70 flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11.5px] font-medium text-indigo-800/80">
+                                Muốn trao đổi sâu hơn về câu này?
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleContinueInTutor(
+                                      item,
+                                      item.mastered
+                                        ? `Cho mình 1 ví dụ tương tự câu hỏi này (môn ${item.category}) để luyện thêm.`
+                                        : `Giải thích giúp mình kiến thức nền cần nhớ để tự suy luận câu này (đừng lộ đáp án).`
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white hover:bg-indigo-100/70 px-2.5 py-1.5 text-[11.5px] font-semibold text-indigo-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40"
+                                >
+                                  <span>{item.mastered ? 'Ví dụ tương tự' : 'Ôn kiến thức nền'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleContinueInTutor(item)}
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary hover:bg-primary-dark px-3 py-1.5 text-[11.5px] font-semibold text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                                >
+                                  <MessageSquarePlus size={13} aria-hidden="true" />
+                                  <span>Hỏi tiếp với Gia sư AI</span>
+                                </button>
+                              </div>
+                            </div>
                           </div>
                         ) : null}
                       </div>

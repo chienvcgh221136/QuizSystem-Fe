@@ -229,6 +229,16 @@
   word-break: break-word;
 }
 
+/* Bút nhớ ==...== (Highlight Mark) */
+.qc-md .qc-md-highlight {
+  background-color: #fef08a;
+  color: #0f172a;
+  padding: 0.05em 0.28em;
+  border-radius: 4px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
 @media (max-width: 639px) {
   .qc-md .katex {
     font-size: 1.02em;
