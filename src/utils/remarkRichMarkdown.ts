@@ -14,7 +14,7 @@ interface AstNode extends Node {
 type CalloutVariant = 'info' | 'warning' | 'tip' | 'conclusion';
 
 const CALLOUT_REGEX =
-  /^\[!(NOTE|INFO|WARNING|CAUTION|TIP|HINT|IMPORTANT|SUMMARY|CONCLUSION)\](?:[ \t]+([^\r\n]*))?(?:\r?\n|$)/i;
+  /^\[!(NOTE|INFO|WARNING|CAUTION|LUU-Y|LUU_Y|LƯU-Ý|LƯU_Ý|TIP|HINT|IMPORTANT|SUMMARY|CONCLUSION)\](?:[ \t]+([^\r\n]*))?(?:\r?\n|$)/i;
 
 const OPEN_DETAILS_REGEX =
   /^<details(\s+open)?\s*>(?:\s*<summary>([\s\S]*?)<\/summary>)?\s*$/i;
@@ -26,6 +26,9 @@ const INLINE_SELF_PAIR_REGEX = /^<(sub|sup)>([^<>]+)<\/\1>$/i;
 
 const mapCalloutMeta = (rawKind: string): { variant: CalloutVariant; defaultTitle: string } => {
   const upper = rawKind.toUpperCase();
+  if (upper === 'LUU-Y' || upper === 'LUU_Y' || upper === 'LƯU-Ý' || upper === 'LƯU_Ý') {
+    return { variant: 'warning', defaultTitle: 'Lưu ý' };
+  }
   if (upper === 'WARNING' || upper === 'CAUTION') {
     return { variant: 'warning', defaultTitle: 'Cảnh báo' };
   }

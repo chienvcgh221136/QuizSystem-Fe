@@ -1,4 +1,19 @@
 import api from './client';
+import {
+  getStudentAiFallbackMessage,
+  parseStudentAiAccessError,
+  isClientCancelError,
+  getActiveExamResumePath,
+  type StudentAiAccessErrorInfo,
+} from '../utils/tutorErrors';
+
+export {
+  parseStudentAiAccessError,
+  isClientCancelError,
+  getActiveExamResumePath,
+  getStudentAiFallbackMessage,
+  type StudentAiAccessErrorInfo,
+};
 
 export interface ChangePasswordPayload {
   currentPassword: string;
@@ -662,6 +677,8 @@ export interface TutorStreamEventData {
   hasPartial?: boolean;
   streamToken?: string;
   imageRestored?: boolean;
+  resultId?: number;
+  examId?: number;
 }
 
 export interface TutorStreamResult {
@@ -680,6 +697,8 @@ export interface TutorStreamResult {
   hasPartial?: boolean;
   streamToken?: string;
   imageRestored?: boolean;
+  resultId?: number;
+  examId?: number;
 }
 
 export interface TutorStreamErrorDetails {
@@ -694,6 +713,8 @@ export interface TutorStreamErrorDetails {
   streamToken?: string;
   imageRestored?: boolean;
   timedOut?: boolean;
+  resultId?: number;
+  examId?: number;
 }
 
 export class TutorStreamError extends Error {
@@ -710,6 +731,8 @@ export class TutorStreamError extends Error {
   streamToken?: string;
   imageRestored?: boolean;
   timedOut?: boolean;
+  resultId?: number;
+  examId?: number;
 
   constructor(
     message: string,
@@ -733,6 +756,8 @@ export class TutorStreamError extends Error {
       this.streamToken = details.streamToken;
       this.imageRestored = details.imageRestored;
       this.timedOut = details.timedOut;
+      this.resultId = details.resultId;
+      this.examId = details.examId;
     }
   }
 }
@@ -849,6 +874,8 @@ async function executeTutorSseStream(
       let retryAfterSeconds: number | undefined;
       let latestRevision: number | undefined;
       let latestStatus: string | undefined;
+      let resultId: number | undefined;
+      let examId: number | undefined;
 
       const retryAfterHeader = response.headers.get('Retry-After');
       if (retryAfterHeader) {
@@ -859,33 +886,48 @@ async function executeTutorSseStream(
       }
 
       try {
-        const errJson = (await response.json()) as {
-          message?: string;
-          code?: string;
-          retryAfterSeconds?: number;
-          latestRevision?: number;
-          status?: string;
-        };
-        if (typeof errJson?.message === 'string') serverMsg = errJson.message;
-        if (typeof errJson?.code === 'string') serverCode = errJson.code;
-        if (typeof errJson?.retryAfterSeconds === 'number') {
-          retryAfterSeconds = errJson.retryAfterSeconds;
-        }
-        if (typeof errJson?.latestRevision === 'number') {
-          latestRevision = errJson.latestRevision;
-        }
-        if (typeof errJson?.status === 'string') {
-          latestStatus = errJson.status;
+        const rawText = await response.text();
+        if (rawText.trim()) {
+          const errJson = JSON.parse(rawText) as {
+            message?: unknown;
+            code?: unknown;
+            retryAfterSeconds?: unknown;
+            latestRevision?: unknown;
+            status?: unknown;
+            resultId?: unknown;
+            examId?: unknown;
+          };
+          if (typeof errJson?.message === 'string' && errJson.message.trim()) {
+            serverMsg = errJson.message.trim();
+          }
+          if (typeof errJson?.code === 'string' && errJson.code.trim()) {
+            serverCode = errJson.code.trim();
+          }
+          if (typeof errJson?.retryAfterSeconds === 'number' && Number.isFinite(errJson.retryAfterSeconds)) {
+            retryAfterSeconds = errJson.retryAfterSeconds;
+          }
+          if (typeof errJson?.latestRevision === 'number') {
+            latestRevision = errJson.latestRevision;
+          }
+          if (typeof errJson?.status === 'string') {
+            latestStatus = errJson.status;
+          }
+          if (typeof errJson?.resultId === 'number' && Number.isInteger(errJson.resultId) && errJson.resultId > 0) {
+            resultId = errJson.resultId;
+          }
+          if (typeof errJson?.examId === 'number' && Number.isInteger(errJson.examId) && errJson.examId > 0) {
+            examId = errJson.examId;
+          }
         }
       } catch {
-        // Bỏ qua nếu response không phải JSON
+        // Bỏ qua nếu response rỗng hoặc JSON hỏng — dùng fallback theo HTTP status
       }
 
       throw new TutorStreamError(
-        serverMsg || `Lỗi máy chủ (${response.status}).`,
+        serverMsg || getStudentAiFallbackMessage(response.status, serverCode),
         response.status,
         serverCode,
-        { retryAfterSeconds, latestRevision, latestStatus }
+        { retryAfterSeconds, latestRevision, latestStatus, resultId, examId }
       );
     }
 
@@ -939,23 +981,39 @@ async function executeTutorSseStream(
               imageRestored: evt.imageRestored,
             };
           } else if (evt.type === 'error') {
+            const isExamInProgress = evt.code === 'EXAM_IN_PROGRESS';
             const resolvedText =
               typeof evt.fullMessage === 'string' && evt.fullMessage.trim()
                 ? evt.fullMessage
-                : deltaText;
+                : isExamInProgress
+                  ? ''
+                  : deltaText;
+            const validResultId =
+              typeof evt.resultId === 'number' && Number.isInteger(evt.resultId) && evt.resultId > 0
+                ? evt.resultId
+                : undefined;
+            const validExamId =
+              typeof evt.examId === 'number' && Number.isInteger(evt.examId) && evt.examId > 0
+                ? evt.examId
+                : undefined;
             terminalResult = {
               outcome: 'error',
               text: resolvedText,
-              messageId: evt.messageId,
+              messageId: isExamInProgress ? undefined : evt.messageId,
               revision: evt.revision,
-              status: 'incomplete',
-              canContinue: evt.canContinue,
+              status: isExamInProgress ? undefined : 'incomplete',
+              canContinue: isExamInProgress ? false : evt.canContinue,
               errorCode: evt.code,
-              errorMessage: evt.message || 'Dịch vụ Gia sư AI tạm thời gián đoạn.',
+              errorMessage:
+                evt.message || getStudentAiFallbackMessage(undefined, evt.code),
               retryAfterSeconds: evt.retryAfterSeconds,
-              hasPartial: evt.hasPartial ?? resolvedText.trim().length > 0,
+              hasPartial: isExamInProgress
+                ? false
+                : (evt.hasPartial ?? resolvedText.trim().length > 0),
               streamToken: evt.streamToken,
               imageRestored: evt.imageRestored,
+              resultId: validResultId,
+              examId: validExamId,
             };
           }
         } catch {
@@ -1091,6 +1149,302 @@ export const chatbotApi = {
     api.delete('/Chatbot/history', scope ? { params: { scope } } : undefined),
 };
 
+export interface TutorConversationSummary {
+  conversationId: number;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messageCount: number;
+  lastPreview?: string | null;
+  activeRunId?: string | null;
+}
+
+export interface TutorConversationMessage {
+  messageId: number;
+  userMessage: string;
+  aiResponse: string;
+  sentAt: string;
+  status: 'complete' | 'incomplete';
+  reason?: string | null;
+  revision: number;
+  canContinue: boolean;
+  continueCount: number;
+  maxContinueCount: number;
+  feedback?: 1 | -1 | null;
+  fromCache?: boolean;
+}
+
+export interface TutorDailyQuotaSnapshot {
+  enabled: boolean;
+  isUnlimitedBypass: boolean;
+  dailyLimit: number;
+  usedToday: number;
+  remaining: number;
+  retryAfterSeconds: number;
+  resetsAtVietnam?: string;
+}
+
+export interface TutorStepEvent {
+  stepId: string;
+  kind: 'security' | 'cache' | 'context' | 'llm' | string;
+  label: string;
+  status: 'running' | 'done' | 'error';
+  summary?: string | null;
+  elapsedMs: number;
+}
+
+export interface TutorStartRunResponse {
+  runId: string;
+  conversationId: number;
+  conversationTitle?: string;
+  messageId?: number;
+}
+
+export interface TutorActiveRunInfo {
+  runId: string;
+  conversationId: number;
+  mode: 'ask' | 'continue' | string;
+  targetMessageId?: number | null;
+  startedAtUtc: string;
+}
+
+export interface TutorLiveRunTerminalEvent {
+  outcome: 'done' | 'incomplete' | 'error';
+  message?: string;
+  fullMessage?: string | null;
+  status?: 'complete' | 'incomplete';
+  reason?: string | null;
+  messageId?: number;
+  revision?: number;
+  conversationId?: number;
+  conversationTitle?: string | null;
+  fromCache?: boolean;
+  canContinue?: boolean;
+  continueCount?: number;
+  maxContinueCount?: number;
+  imageRestored?: boolean;
+  errorCode?: string;
+  errorMessage?: string;
+  retryAfterSeconds?: number;
+  hasPartial?: boolean;
+  resultId?: number;
+  examId?: number;
+  quota?: TutorDailyQuotaSnapshot | null;
+}
+
+export interface SubscribeTutorRunCallbacks {
+  afterSeq?: number;
+  onSeq?: (seq: number) => void;
+  onStep?: (step: TutorStepEvent) => void;
+  onDelta?: (chunk: string) => void;
+  onReset?: () => void;
+  onTerminal?: (terminal: TutorLiveRunTerminalEvent) => void;
+  signal?: AbortSignal;
+}
+
+export const tutorApi = {
+  listConversations: () =>
+    api.get<{ conversations: TutorConversationSummary[] }>('/tutor/conversations'),
+  createConversation: (title?: string) =>
+    api.post<TutorConversationSummary>('/tutor/conversations', title ? { title } : {}),
+  renameConversation: (conversationId: number, title: string) =>
+    api.patch<{ conversationId: number; title: string; updatedAt: string }>(
+      `/tutor/conversations/${conversationId}`,
+      { title }
+    ),
+  deleteConversation: (conversationId: number) =>
+    api.delete<{ deleted: boolean; conversationId: number }>(
+      `/tutor/conversations/${conversationId}`
+    ),
+  getMessages: (conversationId: number) =>
+    api.get<{
+      conversationId: number;
+      title: string;
+      activeRunId?: string | null;
+      messages: TutorConversationMessage[];
+    }>(`/tutor/conversations/${conversationId}/messages`),
+  setMessageFeedback: (messageId: number, feedback: 1 | -1 | null) =>
+    api.put<{ messageId: number; feedback: 1 | -1 | null }>(
+      `/tutor/messages/${messageId}/feedback`,
+      { feedback }
+    ),
+  getQuota: () => api.get<TutorDailyQuotaSnapshot>('/tutor/quota'),
+  startRun: (payload: TutorRequestPayload & { conversationId?: number }) =>
+    api.post<TutorStartRunResponse>('/tutor/runs', payload),
+  startContinueRun: (payload: TutorContinuePayload) =>
+    api.post<TutorStartRunResponse>('/tutor/runs/continue', payload),
+  getActiveRuns: (conversationId?: number) =>
+    api.get<{ runs: TutorActiveRunInfo[] }>('/tutor/runs/active', {
+      params: conversationId ? { conversationId } : undefined,
+    }),
+  cancelRun: (runId: string) =>
+    api.post<{ cancelled: boolean; runId: string }>(`/tutor/runs/${encodeURIComponent(runId)}/cancel`),
+  subscribeRunEvents: async (
+    runId: string,
+    callbacks: SubscribeTutorRunCallbacks
+  ): Promise<TutorLiveRunTerminalEvent | null> => {
+    const baseURL = (api.defaults.baseURL || 'http://localhost:5288/api').replace(/\/$/, '');
+    const token = localStorage.getItem('token');
+    const afterSeq = callbacks.afterSeq && callbacks.afterSeq > 0 ? callbacks.afterSeq : 0;
+    const query = afterSeq > 0 ? `?afterSeq=${afterSeq}` : '';
+
+    const response = await fetch(
+      `${baseURL}/tutor/runs/${encodeURIComponent(runId)}/events${query}`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'text/event-stream',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(afterSeq > 0 ? { 'Last-Event-ID': String(afterSeq) } : {}),
+        },
+        signal: callbacks.signal,
+      }
+    );
+
+    if (response.status === 401) {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      if (window.location.pathname !== '/login') {
+        window.location.href = '/login';
+      }
+      throw new TutorStreamError('Phiên đăng nhập đã hết hạn.', 401, 'UNAUTHORIZED');
+    }
+
+    if (!response.ok) {
+      let serverMsg = '';
+      let serverCode: string | undefined;
+      let resultId: number | undefined;
+      let examId: number | undefined;
+      let retryAfterSeconds: number | undefined;
+      try {
+        const raw = await response.text();
+        if (raw.trim()) {
+          const parsed = JSON.parse(raw) as Record<string, unknown>;
+          if (typeof parsed.message === 'string' && parsed.message.trim()) serverMsg = parsed.message.trim();
+          if (typeof parsed.code === 'string' && parsed.code.trim()) serverCode = parsed.code.trim();
+          if (typeof parsed.resultId === 'number' && parsed.resultId > 0) resultId = parsed.resultId;
+          if (typeof parsed.examId === 'number' && parsed.examId > 0) examId = parsed.examId;
+          if (typeof parsed.retryAfterSeconds === 'number') retryAfterSeconds = parsed.retryAfterSeconds;
+        }
+      } catch {
+        // Fallback by HTTP status
+      }
+      throw new TutorStreamError(
+        serverMsg || getStudentAiFallbackMessage(response.status, serverCode),
+        response.status,
+        serverCode,
+        { resultId, examId, retryAfterSeconds }
+      );
+    }
+
+    if (!response.body) {
+      return null;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let terminal: TutorLiveRunTerminalEvent | null = null;
+
+    const processBlock = (block: string) => {
+      const lines = block.split('\n');
+      let eventId: number | null = null;
+      const dataParts: string[] = [];
+
+      for (const rawLine of lines) {
+        const line = rawLine.trimEnd();
+        if (line.startsWith('id:')) {
+          const parsedId = Number.parseInt(line.slice(3).trim(), 10);
+          if (Number.isFinite(parsedId) && parsedId > 0) {
+            eventId = parsedId;
+          }
+        } else if (line.startsWith('data:')) {
+          dataParts.push(line.slice(5).trimStart());
+        }
+      }
+
+      if (eventId !== null) {
+        callbacks.onSeq?.(eventId);
+      }
+
+      const rawData = dataParts.join('\n').trim();
+      if (!rawData) return;
+
+      try {
+        const evt = JSON.parse(rawData) as Record<string, unknown>;
+        const evtType = typeof evt.type === 'string' ? evt.type : '';
+
+        if (evtType === 'data-buoc') {
+          callbacks.onStep?.({
+            stepId: String(evt.stepId ?? ''),
+            kind: String(evt.kind ?? 'llm'),
+            label: String(evt.label ?? ''),
+            status: (evt.status === 'done' || evt.status === 'error' ? evt.status : 'running'),
+            summary: typeof evt.summary === 'string' ? evt.summary : null,
+            elapsedMs: typeof evt.elapsedMs === 'number' ? evt.elapsedMs : 0,
+          });
+        } else if (evtType === 'delta' && typeof evt.content === 'string') {
+          callbacks.onDelta?.(evt.content);
+        } else if (evtType === 'reset') {
+          callbacks.onReset?.();
+        } else if (evtType === 'done' || evtType === 'incomplete' || evtType === 'error') {
+          const term: TutorLiveRunTerminalEvent = {
+            outcome: evtType,
+            message: typeof evt.message === 'string' ? evt.message : undefined,
+            fullMessage: typeof evt.fullMessage === 'string' ? evt.fullMessage : null,
+            status: evt.status === 'complete' || evt.status === 'incomplete' ? evt.status : undefined,
+            reason: typeof evt.reason === 'string' ? evt.reason : null,
+            messageId: typeof evt.messageId === 'number' ? evt.messageId : undefined,
+            revision: typeof evt.revision === 'number' ? evt.revision : undefined,
+            conversationId: typeof evt.conversationId === 'number' ? evt.conversationId : undefined,
+            conversationTitle: typeof evt.conversationTitle === 'string' ? evt.conversationTitle : null,
+            fromCache: typeof evt.fromCache === 'boolean' ? evt.fromCache : undefined,
+            canContinue: typeof evt.canContinue === 'boolean' ? evt.canContinue : undefined,
+            continueCount: typeof evt.continueCount === 'number' ? evt.continueCount : undefined,
+            maxContinueCount: typeof evt.maxContinueCount === 'number' ? evt.maxContinueCount : undefined,
+            imageRestored: typeof evt.imageRestored === 'boolean' ? evt.imageRestored : undefined,
+            errorCode: typeof evt.code === 'string' ? evt.code : undefined,
+            errorMessage: typeof evt.message === 'string' ? evt.message : undefined,
+            retryAfterSeconds: typeof evt.retryAfterSeconds === 'number' ? evt.retryAfterSeconds : undefined,
+            hasPartial: typeof evt.hasPartial === 'boolean' ? evt.hasPartial : undefined,
+            resultId: typeof evt.resultId === 'number' && evt.resultId > 0 ? evt.resultId : undefined,
+            examId: typeof evt.examId === 'number' && evt.examId > 0 ? evt.examId : undefined,
+            quota: (evt.quota && typeof evt.quota === 'object' ? (evt.quota as TutorDailyQuotaSnapshot) : null),
+          };
+          terminal = term;
+          callbacks.onTerminal?.(term);
+        }
+      } catch {
+        // Ignore malformed SSE chunk
+      }
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+
+        let sep = buffer.indexOf('\n\n');
+        while (sep !== -1) {
+          const block = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          if (block.trim()) processBlock(block);
+          sep = buffer.indexOf('\n\n');
+        }
+      }
+
+      if (buffer.trim()) {
+        processBlock(buffer);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    return terminal;
+  },
+};
+
 export type AdminActivityTimeRange = 'all' | 'today' | '7d' | '30d' | 'this_month' | 'custom';
 
 export interface AdminActivityParams {
@@ -1210,15 +1564,15 @@ export interface ExamAssignmentRecipientItem {
   revokedAt?: string | null;
   revokedReason?: string | null;
   status:
-    | 'Submitted'
-    | 'Expired'
-    | 'InProgress'
-    | 'Overdue'
-    | 'CompletedBeforeAssignment'
-    | 'AttemptedBefore'
-    | 'Revoked'
-    | 'NotStarted'
-    | string;
+  | 'Submitted'
+  | 'Expired'
+  | 'InProgress'
+  | 'Overdue'
+  | 'CompletedBeforeAssignment'
+  | 'AttemptedBefore'
+  | 'Revoked'
+  | 'NotStarted'
+  | string;
   overdueType?: 'NotStarted' | 'InProgress' | null;
   resultId?: number | null;
   score?: number | null;

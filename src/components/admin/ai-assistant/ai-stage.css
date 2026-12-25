@@ -1,0 +1,406 @@
+/* Overlays & painterly drawing effects for QuizChat AI exam creation */
+
+.qc-ai-ring {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1090;
+  border: 2px solid var(--color-primary, #1B8F3D);
+  border-radius: 14px;
+  box-shadow: 0 0 0 4px rgba(27, 143, 61, 0.16);
+  pointer-events: none;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .qc-ai-ring {
+    animation: qc-ai-ring-in 0.24s ease-out;
+  }
+
+  .qc-ai-ring-persist {
+    animation: qc-ai-ring-in 0.24s ease-out, qc-ai-ring-glow 2.2s ease-in-out 0.25s infinite;
+  }
+}
+
+@keyframes qc-ai-ring-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes qc-ai-ring-glow {
+  50% {
+    box-shadow: 0 0 0 6px rgba(27, 143, 61, 0.24);
+  }
+}
+
+/* Soft ink trail particles left behind as the mascot glides & paints */
+.qc-ai-trail-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1091;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.qc-ai-ink-dot {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #34d399 0%, var(--color-primary, #1B8F3D) 75%);
+  box-shadow: 0 0 8px rgba(27, 143, 61, 0.55);
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: transform 0.52s ease-out, opacity 0.52s ease-out;
+}
+
+/* Floating AI mascot cursor (position driven continuously via rAF physics — no CSS transform jump) */
+.qc-ai-cursor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1092;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition: opacity 0.26s ease-out;
+}
+
+.qc-ai-cursor[data-visible='true'] {
+  opacity: 1;
+}
+
+.qc-ai-cursor-bot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 6px 14px rgba(15, 23, 42, 0.2));
+  will-change: transform;
+}
+
+/* Glowing painter's nib / wand tip at the mascot's lower-right corner while drawing */
+.qc-ai-brush-nib {
+  position: absolute;
+  right: -4px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50% 50% 50% 15%;
+  transform: rotate(-35deg) scale(0.4);
+  background: linear-gradient(135deg, #6ee7b7 0%, #1B8F3D 100%);
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.85);
+  opacity: 0;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.qc-ai-cursor[data-painting='true'] .qc-ai-brush-nib {
+  opacity: 1;
+  transform: rotate(-35deg) scale(1);
+}
+
+.qc-ai-cursor-pill {
+  max-width: 225px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--color-sidebar, #0C451E);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 6px 16px rgba(12, 69, 30, 0.26);
+}
+
+/* === Painterly Drawing Effects on Draft Cards, Question Text & Options === */
+
+/* Card currently being sketched/painted */
+.qc-ai-card-painting {
+  position: relative;
+  border-color: rgba(27, 143, 61, 0.55) !important;
+  background: linear-gradient(180deg, rgba(236, 253, 245, 0.55) 0%, #ffffff 38%) !important;
+  box-shadow:
+    0 0 0 3px rgba(27, 143, 61, 0.12),
+    0 10px 24px -8px rgba(27, 143, 61, 0.18) !important;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .qc-ai-card-sketch-in {
+    animation: qc-ai-card-sketch 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+@keyframes qc-ai-card-sketch {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Painterly brush-wipe reveal for question prompt & answer options (preserves KaTeX/Markdown intact) */
+.qc-ai-paint-reveal {
+  position: relative;
+  --qc-paint-pct: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .qc-ai-paint-reveal.is-painting {
+    -webkit-mask-image: linear-gradient(
+      90deg,
+      #000 0%,
+      #000 calc(var(--qc-paint-pct) - 6%),
+      transparent calc(var(--qc-paint-pct) + 4%),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      90deg,
+      #000 0%,
+      #000 calc(var(--qc-paint-pct) - 6%),
+      transparent calc(var(--qc-paint-pct) + 4%),
+      transparent 100%
+    );
+  }
+
+  .qc-ai-paint-reveal.is-painting::after {
+    content: '';
+    position: absolute;
+    inset: -2px 0;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent calc(var(--qc-paint-pct) - 10%),
+      rgba(52, 211, 153, 0.28) var(--qc-paint-pct),
+      transparent calc(var(--qc-paint-pct) + 6%)
+    );
+    border-radius: 6px;
+  }
+}
+
+/* Option row waiting to be painted */
+.qc-ai-option-pending {
+  opacity: 0.12;
+  transform: translate3d(-6px, 0, 0);
+  transition: opacity 0.22s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Option row currently being drawn */
+.qc-ai-option-active {
+  border-color: rgba(27, 143, 61, 0.5) !important;
+  background: linear-gradient(90deg, rgba(236, 253, 245, 0.9) 0%, #f8fafc 100%) !important;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+/* Correct answer emerald stamp animation once painted */
+@media (prefers-reduced-motion: no-preference) {
+  .qc-ai-answer-stamp {
+    animation: qc-ai-answer-stamp 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes qc-ai-answer-stamp {
+  0% {
+    transform: scale(0.985);
+    box-shadow: 0 0 0 0 rgba(27, 143, 61, 0.38);
+  }
+  50% {
+    transform: scale(1.012);
+    box-shadow: 0 0 0 6px rgba(27, 143, 61, 0.12);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(27, 143, 61, 0);
+  }
+}
+
+/* Guided step popover card */
+.qc-ai-guide-card {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1091;
+  max-width: calc(100vw - 24px);
+  padding: 13px 14px;
+  border: 1px solid rgba(27, 143, 61, 0.28);
+  border-radius: 14px;
+  background: var(--color-surface-card, #ffffff);
+  box-shadow:
+    0 12px 30px rgba(15, 23, 42, 0.14),
+    0 2px 6px rgba(15, 23, 42, 0.06);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .qc-ai-guide-card {
+    animation: qc-ai-ring-in 0.2s ease-out;
+  }
+}
+
+.qc-ai-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.qc-ai-guide-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.qc-ai-guide-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: var(--color-primary-light, #e8f5ee);
+  color: var(--color-primary, #1B8F3D);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.qc-ai-guide-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--color-text-main, #0f172a);
+  line-height: 1.3;
+}
+
+.qc-ai-guide-close {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-muted, #64748b);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.qc-ai-guide-close:hover {
+  background: #f1f5f9;
+  color: var(--color-text-main, #0f172a);
+}
+
+.qc-ai-guide-close:focus-visible,
+.qc-ai-guide-btn:focus-visible {
+  outline: 2px solid var(--color-primary, #1B8F3D);
+  outline-offset: 2px;
+}
+
+.qc-ai-guide-body {
+  margin: 0 0 11px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--color-text-secondary, #475569);
+}
+
+.qc-ai-guide-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.qc-ai-guide-counter {
+  margin-right: auto;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--color-text-muted, #64748b);
+  font-variant-numeric: tabular-nums;
+}
+
+.qc-ai-guide-btn {
+  padding: 5px 12px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 700;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.qc-ai-guide-btn.is-primary {
+  background: var(--color-primary, #1B8F3D);
+  color: #ffffff;
+}
+
+.qc-ai-guide-btn.is-primary:hover {
+  background: var(--color-primary-dark, #146c2e);
+}
+
+/* Inline typing cursor shown while AI paints the draft title */
+.qc-ai-typing-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.14em;
+  background: var(--color-primary, #1B8F3D);
+  border-radius: 1px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .qc-ai-typing-caret {
+    animation: qc-ai-caret-blink 0.8s steps(2, start) infinite;
+  }
+}
+
+@keyframes qc-ai-caret-blink {
+  to {
+    opacity: 0;
+  }
+}
+
+/* Subtle active banner while AI is painting the draft */
+.qc-ai-stage-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid rgba(27, 143, 61, 0.2);
+  background: linear-gradient(90deg, #ecfdf5 0%, #f0fdf4 100%);
+  font-size: 12px;
+  color: #14532d;
+  flex-shrink: 0;
+}
+
+.qc-ai-stage-skip {
+  padding: 3px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(27, 143, 61, 0.35);
+  background: #ffffff;
+  color: #14532d;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.qc-ai-stage-skip:hover {
+  background: var(--color-primary, #1B8F3D);
+  color: #ffffff;
+}
+
+.qc-ai-stage-skip:focus-visible {
+  outline: 2px solid var(--color-primary, #1B8F3D);
+  outline-offset: 2px;
+}

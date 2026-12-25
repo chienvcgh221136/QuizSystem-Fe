@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState, useRef, useEffect } from 'react';
+import React, { useCallback, useId, useMemo, useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AdminLayout from '../../layouts/AdminLayout';
 import {
@@ -65,6 +65,13 @@ import {
   Toast,
 } from '../../components/ui';
 import ExamAssignmentsModal from '../../components/admin/ExamAssignmentsModal';
+import {
+  AiCursorOverlay,
+  AiGuideOverlay,
+  BotMascot,
+  useDraftChoreography,
+  type BotState,
+} from '../../components/admin/ai-assistant';
 import './AdminChatbot.css';
 
 const FIXED_TOTAL_SCORE = 10;
@@ -509,7 +516,6 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
   const [inventoryFocusCategory, setInventoryFocusCategory] = useState<string | null>(null);
   const [restoringDraft, setRestoringDraft] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const progressTimerRef = useRef<number | null>(null);
   const localDraftIdSeqRef = useRef(1000);
   const getNextLocalDraftId = () => {
     localDraftIdSeqRef.current += 1;
@@ -570,9 +576,21 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
   const [expandedDraftIndices, setExpandedDraftIndices] = useState<Record<number, boolean>>({});
   const [focusedDraftIndex, setFocusedDraftIndex] = useState<number | null>(null);
   const [showMetaDetails, setShowMetaDetails] = useState(false);
+  const headerBotRef = useRef<HTMLDivElement>(null);
   const draftScrollRef = useRef<HTMLDivElement>(null);
+  const draftMetaCardRef = useRef<HTMLDivElement>(null);
+  const draftTitleRef = useRef<HTMLHeadingElement>(null);
+  const draftMetaPillsRef = useRef<HTMLDivElement>(null);
   const draftCardRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const draftQuestionTextRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const draftOptionRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const draftSettingsBtnRef = useRef<HTMLButtonElement>(null);
+  const draftSaveBtnRef = useRef<HTMLButtonElement>(null);
+  const draftPublishBtnRef = useRef<HTMLButtonElement>(null);
+  const draftPageSizeRef = useRef(draftPageSize);
   const jumpHighlightTimerRef = useRef<number | null>(null);
+  const [botMood, setBotMood] = useState<'happy' | 'error' | null>(null);
+  const botMoodTimerRef = useRef<number | null>(null);
   const [settingsForm, setSettingsForm] = useState({
     title: '',
     description: '',
@@ -582,29 +600,91 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
     totalScore: FIXED_TOTAL_SCORE,
   });
 
+  useEffect(() => {
+    draftPageSizeRef.current = draftPageSize;
+  }, [draftPageSize]);
+
+  const triggerBotMood = useCallback((mood: 'happy' | 'error') => {
+    if (botMoodTimerRef.current !== null) {
+      window.clearTimeout(botMoodTimerRef.current);
+    }
+    setBotMood(mood);
+    botMoodTimerRef.current = window.setTimeout(() => {
+      setBotMood(null);
+      botMoodTimerRef.current = null;
+    }, 2400);
+  }, []);
+
+  const resetDraftFilters = useCallback(() => {
+    setDraftSearch('');
+    setDraftLevelFilter('All');
+    setDraftTagFilter('all');
+    setDraftPage(1);
+  }, []);
+
+  const draftStageRefs = useMemo(
+    () => ({
+      headerBotRef,
+      draftScrollRef,
+      draftMetaCardRef,
+      draftTitleRef,
+      draftMetaPillsRef,
+      draftCardRefs,
+      draftQuestionTextRefs,
+      draftOptionRefs,
+      draftSettingsBtnRef,
+      draftSaveBtnRef,
+      draftPublishBtnRef,
+    }),
+    [],
+  );
+
+  const handleChoreographyComplete = useCallback(() => {
+    triggerBotMood('happy');
+  }, [triggerBotMood]);
+
+  const {
+    isChoreographing,
+    stageMessage,
+    typingTitle,
+    paintingCard,
+    guideSteps,
+    clearGuide,
+    runDraftChoreography,
+    skipChoreography,
+    cancelChoreography,
+  } = useDraftChoreography<QuestionDraft, DraftExam>({
+    minQuestionCount: MIN_QUESTION_COUNT,
+    maxQuestionCount: MAX_QUESTION_COUNT,
+    resolveCorrectOptionIndex,
+    setDraftExam,
+    setHighlightDraft,
+    setDraftPage,
+    draftPageSizeRef,
+    resetDraftFilters,
+    refs: draftStageRefs,
+    onChoreographyComplete: handleChoreographyComplete,
+  });
+
   const showToast = (message: string, type: 'success' | 'error' | 'warning' | 'info' = 'info') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 5000);
   };
 
-  const clearProgressTimer = () => {
-    if (progressTimerRef.current !== null) {
-      window.clearInterval(progressTimerRef.current);
-      progressTimerRef.current = null;
-    }
-  };
-
   useEffect(() => {
     return () => {
-      clearProgressTimer();
       if (jumpHighlightTimerRef.current !== null) {
         window.clearTimeout(jumpHighlightTimerRef.current);
+      }
+      if (botMoodTimerRef.current !== null) {
+        window.clearTimeout(botMoodTimerRef.current);
       }
     };
   }, []);
 
   const openSettingsModal = () => {
     if (!draftExam) return;
+    clearGuide();
     setSettingsForm({
       title: draftExam.title || '',
       description: draftExam.description || '',
@@ -687,42 +767,6 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
-
-  const animateDraftQuestions = (
-    nextDraftMeta: Omit<DraftExam, 'progress' | 'questions'>,
-    totalQuestions: QuestionDraft[]
-  ) => {
-    clearProgressTimer();
-    if (totalQuestions.length === 0) {
-      setDraftExam({ ...nextDraftMeta, progress: 100, questions: [] });
-      return;
-    }
-
-    let p = 0;
-    setDraftExam({
-      ...nextDraftMeta,
-      progress: 0,
-      questions: [],
-    });
-
-    progressTimerRef.current = window.setInterval(() => {
-      p += 20;
-      const showCount = Math.max(1, Math.floor((p / 100) * totalQuestions.length));
-      setDraftExam(prev => {
-        if (!prev) return null;
-        return {
-          ...prev,
-          progress: Math.min(100, p),
-          questions: totalQuestions.slice(0, p >= 100 ? totalQuestions.length : showCount),
-        };
-      });
-      if (p >= 100) {
-        clearProgressTimer();
-        setHighlightDraft(true);
-        window.setTimeout(() => setHighlightDraft(false), 1800);
-      }
-    }, 50);
-  };
 
   const handleFileUpload = async (file: File) => {
     const ext = file.name.split('.').pop()?.toLowerCase();
@@ -861,8 +905,9 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
 
       const clampedTime = Math.min(MAX_TIME_LIMIT, Math.max(MIN_TIME_LIMIT, Number(draftData.timeLimit) || suggestedTime));
 
-      animateDraftQuestions(
-        {
+      void runDraftChoreography({
+        previousDraft: draftExam,
+        nextDraftMeta: {
           examId: getNextLocalDraftId(),
           dbExamId: null,
           title: draftData.title || baseTitle,
@@ -879,11 +924,14 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
           isTruncated: effectiveTruncated,
           truncationWarning: effectiveTruncated ? (visionWarning || draftData.warning || null) : null,
         },
-        finalQuestions
-      );
+        totalQuestions: finalQuestions,
+        isModification: false,
+        showGuide: true,
+      });
     } catch (err: unknown) {
       const errMsg = getApiErrorMessage(err, 'Vision AI không thể trích xuất đề thi từ tệp này.');
       setMessages(prev => [...prev, { role: 'ai', text: `⚠️ ${errMsg}`, isError: true }]);
+      triggerBotMood('error');
       showToast(errMsg, 'error');
     } finally {
       setVisionParsing(false);
@@ -897,7 +945,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
     } catch (err) {
       console.error(err);
     } finally {
-      clearProgressTimer();
+      cancelChoreography();
       sessionStorage.removeItem(messagesStorageKey);
       sessionStorage.removeItem(draftStorageKey);
       setMessages([INITIAL_AI_GREETING]);
@@ -931,7 +979,8 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
 
   const applyDraftFromPayload = (
     draftData: ReturnType<typeof buildDraftFromResponse>,
-    isModification: boolean
+    isModification: boolean,
+    options?: { showGuide?: boolean }
   ) => {
     if (!draftData.questions || draftData.questions.length === 0) return;
     const totalQuestions = draftData.questions;
@@ -950,8 +999,9 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
         ? draftData.imageQuestionCount
         : totalQuestions.filter((q: QuestionDraft) => Boolean(q.imageUrl)).length;
 
-    animateDraftQuestions(
-      {
+    void runDraftChoreography({
+      previousDraft: draftExam,
+      nextDraftMeta: {
         examId: nextDbId || getNextLocalDraftId(),
         dbExamId: nextDbId,
         draftId: draftData.draftId ?? (isModification ? draftExam?.draftId : undefined),
@@ -975,8 +1025,10 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
           ? (draftData.warning || 'Phản hồi AI đã chạm giới hạn độ dài đầu ra; danh sách câu hỏi có thể chưa đầy đủ.')
           : null,
       },
-      totalQuestions
-    );
+      totalQuestions,
+      isModification,
+      showGuide: options?.showGuide ?? true,
+    });
   };
 
   const handleRestoreLatestDraft = async () => {
@@ -986,7 +1038,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
       const res = await chatbotApi.getLatestDraft();
       const draftData = buildDraftFromResponse(res.data);
       if (draftData.hasDraft && draftData.questions && draftData.questions.length > 0) {
-        applyDraftFromPayload(draftData, false);
+        applyDraftFromPayload(draftData, false, { showGuide: false });
         showToast('Đã khôi phục bản thảo gần nhất.', 'success');
       } else {
         showToast(
@@ -1068,6 +1120,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
       lowerUserMsg.includes('create exam');
 
     setInput('');
+    cancelChoreography();
     setMessages(prev => [...prev, { role: 'user', text: userMsg, attachedFileName: attachedFile?.name }]);
     setSending(true);
 
@@ -1210,6 +1263,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
           'Đã xảy ra lỗi khi kết nối AI. Vui lòng thử lại hoặc rút gọn yêu cầu.'
         );
         setMessages(prev => [...prev, { role: 'ai', text: `⚠️ ${errMsg}`, isError: true }]);
+        triggerBotMood('error');
         showToast(errMsg, 'error');
       }
     } finally {
@@ -1252,7 +1306,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
   };
 
   const handleStartNewDraft = () => {
-    clearProgressTimer();
+    cancelChoreography();
     setDraftExam(null);
     setDbExamId(null);
     setAssignTarget(null);
@@ -1321,6 +1375,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
 
   const handleSaveDraft = async () => {
     if (!draftExam) return;
+    clearGuide();
     if (draftExam.status === 'Published') {
       showToast('Đề thi này đã được xuất bản. Hãy chỉnh sửa ở trang Quản lý Đề thi.', 'info');
       return;
@@ -1347,6 +1402,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
             }
             : null
         );
+        triggerBotMood('happy');
         showToast(`Đã cập nhật bản nháp "${stripCreatedByAI(draftExam.title)}" (#${dbExamId}).`, 'success');
       } else {
         const res = await examsApi.createFull(payload);
@@ -1366,6 +1422,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
             }
             : null
         );
+        triggerBotMood('happy');
         showToast(`Đề thi nháp "${stripCreatedByAI(draftExam.title)}" đã được lưu (Mã: #${newDbId}).`, 'success');
       }
     } catch (err: unknown) {
@@ -1378,6 +1435,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
 
   const requestPublish = () => {
     if (!draftExam) return;
+    clearGuide();
     if (draftExam.status === 'Published') {
       showToast('Đề thi này đã được xuất bản trước đó.', 'info');
       return;
@@ -1439,6 +1497,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
         prev ? { ...prev, status: 'Published', accessMode: publishAccessMode } : null
       );
       setShowPublishConfirm(false);
+      triggerBotMood('happy');
       showToast(
         publishAccessMode === 'Assigned'
           ? `Đã duyệt đề thi "${stripCreatedByAI(draftExam.title)}" (#${activeExamId}) ở chế độ Chỉ định. Bấm "Giao đề" để tạo đợt giao cho học viên.`
@@ -1566,13 +1625,6 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
   const hasDraftFilters =
     draftSearch.trim().length > 0 || draftLevelFilter !== 'All' || draftTagFilter !== 'all';
 
-  const resetDraftFilters = () => {
-    setDraftSearch('');
-    setDraftLevelFilter('All');
-    setDraftTagFilter('all');
-    setDraftPage(1);
-  };
-
   const scrollDraftToTop = () => {
     draftScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1628,6 +1680,25 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
     }, 2200);
   };
 
+  const headerBotState: BotState =
+    uploadingFile || visionParsing
+      ? 'reading'
+      : sending
+        ? 'thinking'
+        : isChoreographing
+          ? 'working'
+          : botMood ?? 'idle';
+
+  const headerBotStatusLabel = uploadingFile
+    ? 'Đang đọc tài liệu...'
+    : visionParsing
+      ? 'Đang trích xuất Vision AI...'
+      : sending
+        ? 'Đang chọn lọc & soạn đề...'
+        : isChoreographing
+          ? 'Đang điền bản thảo...'
+          : 'Đang hoạt động';
+
   return (
     <AdminLayout>
       <div
@@ -1670,15 +1741,25 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
           )}
 
           <div className="chat-header-custom">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-primary-light text-primary flex items-center justify-center shrink-0">
-                <Bot size={22} aria-hidden="true" />
+            <div className="flex items-center gap-3.5">
+              <div ref={headerBotRef} className="shrink-0 -my-1.5">
+                <BotMascot state={headerBotState} size={68} withAura />
               </div>
               <div>
                 <h2>Trợ lý AI soạn đề</h2>
                 <div className="flex items-center gap-1.5 mt-0.5">
-                  <span aria-hidden="true" className="w-2 h-2 bg-emerald-500 rounded-full" />
-                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Đang hoạt động</span>
+                  <span
+                    aria-hidden="true"
+                    className={`w-2 h-2 rounded-full ${headerBotState === 'error'
+                      ? 'bg-red-500'
+                      : headerBotState === 'thinking' || headerBotState === 'reading' || headerBotState === 'working'
+                        ? 'bg-amber-500'
+                        : 'bg-emerald-500'
+                      }`}
+                  />
+                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    {headerBotStatusLabel}
+                  </span>
                 </div>
               </div>
             </div>
@@ -1866,10 +1947,15 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                 </div>
               </div>
             ))}
-            {sending && (
-              <div className="message-wrapper ai" aria-label="AI đang phản hồi">
-                <div className="avatar-chat ai" aria-hidden="true"><Bot size={18} /></div>
-                <div className="bubble">
+            {(sending || visionParsing) && (
+              <div className="message-wrapper ai" role="status" aria-live="polite" aria-label="AI đang xử lý yêu cầu">
+                <BotMascot state={visionParsing ? 'reading' : 'thinking'} size={44} withAura />
+                <div className="bubble flex items-center gap-2.5">
+                  <span className="text-xs font-semibold text-slate-600">
+                    {visionParsing
+                      ? 'AI đang đọc tài liệu bằng Vision...'
+                      : 'AI đang chọn lọc câu hỏi & soạn bản thảo...'}
+                  </span>
                   <div className="typing-dots" aria-hidden="true">
                     <span></span><span></span><span></span>
                   </div>
@@ -2239,6 +2325,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                 )}
               </button>
               <button
+                ref={draftSettingsBtnRef}
                 type="button"
                 onClick={openSettingsModal}
                 disabled={!draftExam}
@@ -2250,6 +2337,22 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
               </button>
             </div>
           </div>
+
+          {isChoreographing && stageMessage && (
+            <div className="qc-ai-stage-banner" role="status" aria-live="polite">
+              <div className="flex items-center gap-2 min-w-0">
+                <BotMascot state="working" size={28} />
+                <span className="font-semibold truncate">{stageMessage}</span>
+              </div>
+              <button
+                type="button"
+                onClick={skipChoreography}
+                className="qc-ai-stage-skip"
+              >
+                Bỏ qua hiệu ứng
+              </button>
+            </div>
+          )}
 
           {/* Truncation warning banner when AI hit output length limit */}
           {draftExam?.isTruncated && (
@@ -2573,10 +2676,10 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                         </div>
                       )}
 
-                      <div className={`draft-card ${highlightDraft ? 'active' : ''}`}>
+                      <div ref={draftMetaCardRef} className={`draft-card ${highlightDraft ? 'active' : ''}`}>
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
+                            <div ref={draftMetaPillsRef} className="flex items-center gap-1.5 flex-wrap">
                               <span className="text-[11px] font-bold text-primary-dark bg-primary-light px-2 py-0.5 rounded-full">
                                 {draftExam.category || 'Chung'}
                               </span>
@@ -2593,8 +2696,15 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                                 {draftExam.timeLimit || 30} phút · {FIXED_TOTAL_SCORE} điểm
                               </span>
                             </div>
-                            <h4 className="font-bold text-slate-900 text-sm mt-1.5 leading-snug">
-                              {draftExam.title}
+                            <h4 ref={draftTitleRef} className="font-bold text-slate-900 text-sm mt-1.5 leading-snug">
+                              {typingTitle !== null ? (
+                                <>
+                                  {typingTitle}
+                                  <span className="qc-ai-typing-caret" aria-hidden="true" />
+                                </>
+                              ) : (
+                                draftExam.title
+                              )}
                             </h4>
                           </div>
                           <button
@@ -2708,13 +2818,21 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                       ({ question: q, originalIndex, resolvedLevel, hasIssue }) => {
                         const correctIdx = resolveCorrectOptionIndex(q);
                         const validOptions = (q.options ?? []).filter(Boolean);
+                        const isPaintingThisCard = paintingCard?.questionIndex === originalIndex;
                         const isCompactCollapsed =
-                          draftViewMode === 'compact' && !expandedDraftIndices[originalIndex];
+                          !isPaintingThisCard &&
+                          draftViewMode === 'compact' &&
+                          !expandedDraftIndices[originalIndex];
                         const isFocused = focusedDraftIndex === originalIndex;
                         const answerLabel =
                           correctIdx >= 0
                             ? String.fromCharCode(65 + correctIdx)
                             : (q.answer || '').toString().trim();
+
+                        const isCardTextPending =
+                          isPaintingThisCard && paintingCard.phase === 'card';
+                        const isCardTextPainting =
+                          isPaintingThisCard && paintingCard.phase === 'text';
 
                         return (
                           <div
@@ -2722,7 +2840,9 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                             ref={(el) => {
                               draftCardRefs.current[originalIndex] = el;
                             }}
-                            className={`draft-card ${isFocused ? 'draft-card-jump-focus' : ''} ${hasIssue ? 'border-red-200 bg-red-50/20' : ''
+                            className={`draft-card ${isFocused ? 'draft-card-jump-focus' : ''} ${
+                              isPaintingThisCard ? 'qc-ai-card-painting qc-ai-card-sketch-in' : ''
+                            } ${hasIssue ? 'border-red-200 bg-red-50/20' : ''
                               } ${isCompactCollapsed ? '!p-3' : ''}`}
                           >
                             <div className="flex items-center justify-between gap-2 mb-2">
@@ -2773,7 +2893,12 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                             </div>
 
                             <div
-                              className={`text-sm font-bold text-slate-900 leading-relaxed break-words ${isCompactCollapsed ? 'line-clamp-2 text-[13px]' : 'mb-2.5'
+                              ref={(el) => {
+                                draftQuestionTextRefs.current[originalIndex] = el;
+                              }}
+                              className={`text-sm font-bold text-slate-900 leading-relaxed break-words qc-ai-paint-reveal ${
+                                isCardTextPainting ? 'is-painting' : ''
+                              } ${isCardTextPending ? 'opacity-15' : ''} ${isCompactCollapsed ? 'line-clamp-2 text-[13px]' : 'mb-2.5'
                                 }`}
                             >
                               <QuestionContentRenderer
@@ -2815,16 +2940,37 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                                     {validOptions.map((opt, oIdx) => {
                                       const isCorrect = correctIdx === oIdx;
                                       const letter = String.fromCharCode(65 + oIdx);
+                                      const isOptionPending =
+                                        isPaintingThisCard &&
+                                        (paintingCard.phase === 'card' ||
+                                          paintingCard.phase === 'text' ||
+                                          (paintingCard.phase === 'options' && oIdx > paintingCard.activeOptionIndex));
+                                      const isOptionPainting =
+                                        isPaintingThisCard &&
+                                        paintingCard.phase === 'options' &&
+                                        paintingCard.activeOptionIndex === oIdx;
+                                      const showCorrectStyling =
+                                        isCorrect && (!isPaintingThisCard || paintingCard.answerMarked);
+                                      const isAnswerJustStamped =
+                                        isCorrect && isPaintingThisCard && paintingCard.answerMarked;
+
                                       return (
                                         <div
                                           key={oIdx}
-                                          className={`flex items-start gap-2.5 px-2.5 py-2 rounded-xl border text-xs ${isCorrect
+                                          ref={(el) => {
+                                            draftOptionRefs.current[`${originalIndex}-${oIdx}`] = el;
+                                          }}
+                                          className={`flex items-start gap-2.5 px-2.5 py-2 rounded-xl border text-xs qc-ai-paint-reveal ${
+                                            isOptionPainting ? 'is-painting qc-ai-option-active' : ''
+                                          } ${isOptionPending ? 'qc-ai-option-pending' : ''} ${
+                                            isAnswerJustStamped ? 'qc-ai-answer-stamp' : ''
+                                          } ${showCorrectStyling
                                             ? 'bg-emerald-50 border-emerald-200 text-emerald-900 font-semibold'
                                             : 'bg-surface-bg border-surface-border text-slate-700'
                                             }`}
                                         >
                                           <span
-                                            className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5 ${isCorrect
+                                            className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5 transition-colors ${showCorrectStyling
                                               ? 'bg-primary text-white'
                                               : 'bg-surface-card border border-surface-border text-slate-600'
                                               }`}
@@ -2834,7 +2980,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                                           <span className="flex-1 min-w-0 leading-relaxed break-words">
                                             <QuestionContentRenderer content={opt} variant="inline" />
                                           </span>
-                                          {isCorrect && (
+                                          {showCorrectStyling && (
                                             <Check
                                               size={13}
                                               className="text-emerald-600 shrink-0 mt-0.5"
@@ -2995,6 +3141,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                     )}
 
                     <button
+                      ref={draftSaveBtnRef}
                       type="button"
                       onClick={handleSaveDraft}
                       disabled={!readyToSave}
@@ -3015,6 +3162,7 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
                     </button>
 
                     <button
+                      ref={draftPublishBtnRef}
                       type="button"
                       onClick={requestPublish}
                       disabled={!readyToSave}
@@ -3427,6 +3575,9 @@ const AdminChatbotContent: React.FC<AdminChatbotContentProps> = ({
         }}
         onToast={({ message, variant }) => showToast(message, variant)}
       />
+
+      <AiCursorOverlay />
+      <AiGuideOverlay steps={guideSteps} onClear={clearGuide} />
     </AdminLayout>
   );
 };

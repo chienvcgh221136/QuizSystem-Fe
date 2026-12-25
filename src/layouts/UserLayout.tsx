@@ -3,7 +3,6 @@ import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MutableRefObje
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/auth-context';
 import {
-  Bell,
   LogOut,
   Home,
   FileText,
@@ -14,7 +13,7 @@ import {
 import { notificationsApi } from '../api/services';
 import UserChatbot from '../pages/user/UserChatbot';
 import ChangePasswordModal from '../components/auth/ChangePasswordModal';
-import { PasswordKeyIcon, Toast } from '../components/ui';
+import { NotificationBellIcon, PasswordKeyIcon, Toast } from '../components/ui';
 import './UserLayout.css';
 
 interface NotificationItem {
@@ -635,7 +634,7 @@ const UserLayout = ({ children }: { children: ReactNode }) => {
                 aria-controls={notificationMenuId}
                 className="qc-u408-bell"
               >
-                <Bell size={18} aria-hidden="true" />
+                <NotificationBellIcon size={32} />
                 {unreadCount > 0 && (
                   <span aria-hidden="true" className="qc-u408-badge">
                     {unreadCount > 99 ? '99+' : unreadCount}
