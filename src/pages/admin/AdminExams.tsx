@@ -3051,6 +3051,18 @@ const AdminExams: React.FC = () => {
       <ExamQuickViewModal
         exam={quickViewExam}
         onClose={() => setQuickViewExam(null)}
+        onEdit={(target) => {
+          setQuickViewExam(null);
+          openEdit(target);
+        }}
+        onManageQuestions={(target) => {
+          setQuickViewExam(null);
+          void openManage(target);
+        }}
+        onAssign={(target) => {
+          setQuickViewExam(null);
+          setAssigningExam(target);
+        }}
       />
     </AdminLayout>
   );
