@@ -134,12 +134,16 @@ export interface AdminExamsPagedResponse {
 }
 
 export type AdminExamAttemptStatus = 'In_Progress' | 'Submitted' | 'Expired';
+export type AdminExamOverviewSortBy = 'startedAt' | 'score' | 'duration' | 'exitCount';
+export type AdminExamOverviewSortDir = 'asc' | 'desc';
 
 export interface AdminExamOverviewParams {
   page?: number;
   pageSize?: number;
   search?: string;
   status?: 'All' | AdminExamAttemptStatus;
+  sortBy?: AdminExamOverviewSortBy;
+  sortDir?: AdminExamOverviewSortDir;
 }
 
 export interface AdminExamOverviewAssignmentSummaryItem {
@@ -205,6 +209,13 @@ export interface AdminExamOverviewResponse {
     scoredAttemptCount: number;
     averageScore?: number | null;
     highestScore?: number | null;
+    passedCount?: number;
+    passRate?: number | null;
+    scoreDistribution?: {
+      lowCount: number;
+      mediumCount: number;
+      highCount: number;
+    };
   };
   assignmentsSummary: {
     totalActive: number;
@@ -271,6 +282,14 @@ export const examsApi = {
     api.get<AdminExamOverviewResponse>(`/Exams/${id}/admin-overview`, {
       params,
       signal,
+    }),
+  exportAdminOverviewAttempts: (
+    id: number,
+    params?: Pick<AdminExamOverviewParams, 'search' | 'status' | 'sortBy' | 'sortDir'>
+  ) =>
+    api.get(`/Exams/${id}/admin-overview/export`, {
+      params,
+      responseType: 'blob',
     }),
   getById: (id: number) => api.get(`/Exams/${id}`),
   getFull: (id: number) => api.get(`/Exams/${id}/full`),
